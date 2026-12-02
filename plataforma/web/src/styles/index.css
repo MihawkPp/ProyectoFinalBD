@@ -1,0 +1,127 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/* =====================================================================
+   Sistema de diseño (ver docs/design-system.md)
+   Tokens semánticos en CSS: un único color de acento (verde petróleo),
+   neutros cálidos y colores de estado. Modo oscuro con la clase .dark.
+   ===================================================================== */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: oklch(0.985 0.002 95);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.97 0.003 95);
+  --border: oklch(0.91 0.004 95);
+  --border-strong: oklch(0.84 0.006 95);
+  --fg: oklch(0.22 0.012 255);
+  --fg-muted: oklch(0.5 0.012 255);
+  --fg-subtle: oklch(0.62 0.01 255);
+
+  --accent: oklch(0.5 0.09 185);
+  --accent-hover: oklch(0.45 0.09 185);
+  --accent-fg: oklch(0.99 0 0);
+  --accent-soft: oklch(0.95 0.03 185);
+  --ring: oklch(0.6 0.11 185);
+
+  --success: oklch(0.52 0.13 150);
+  --success-soft: oklch(0.95 0.04 150);
+  --warning: oklch(0.6 0.14 70);
+  --warning-soft: oklch(0.96 0.05 85);
+  --danger: oklch(0.53 0.19 27);
+  --danger-soft: oklch(0.95 0.03 27);
+  --info: oklch(0.52 0.13 250);
+  --info-soft: oklch(0.95 0.03 250);
+  --neutral-soft: oklch(0.94 0.004 255);
+
+  --shadow-sm: 0 1px 2px oklch(0.2 0.01 255 / 0.06);
+  --shadow-md: 0 4px 16px -4px oklch(0.2 0.01 255 / 0.12), 0 1px 2px oklch(0.2 0.01 255 / 0.06);
+}
+
+.dark {
+  --bg: oklch(0.17 0.008 255);
+  --surface: oklch(0.205 0.009 255);
+  --surface-2: oklch(0.235 0.01 255);
+  --border: oklch(0.3 0.01 255);
+  --border-strong: oklch(0.38 0.012 255);
+  --fg: oklch(0.95 0.004 95);
+  --fg-muted: oklch(0.72 0.01 255);
+  --fg-subtle: oklch(0.6 0.01 255);
+
+  --accent: oklch(0.7 0.11 185);
+  --accent-hover: oklch(0.76 0.11 185);
+  --accent-fg: oklch(0.18 0.02 185);
+  --accent-soft: oklch(0.3 0.05 185);
+  --ring: oklch(0.72 0.12 185);
+
+  --success: oklch(0.74 0.14 150);
+  --success-soft: oklch(0.3 0.05 150);
+  --warning: oklch(0.8 0.13 80);
+  --warning-soft: oklch(0.32 0.05 80);
+  --danger: oklch(0.7 0.17 27);
+  --danger-soft: oklch(0.32 0.06 27);
+  --info: oklch(0.74 0.12 250);
+  --info-soft: oklch(0.3 0.05 250);
+  --neutral-soft: oklch(0.28 0.008 255);
+
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.4);
+  --shadow-md: 0 6px 20px -6px oklch(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-neutral-soft: var(--neutral-soft);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+}
+
+@layer base {
+  html {
+    font-feature-settings: 'cv11', 'ss01', 'tnum';
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-bg text-fg font-sans text-[14px] leading-6;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  ::selection {
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

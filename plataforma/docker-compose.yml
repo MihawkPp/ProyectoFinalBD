@@ -1,0 +1,79 @@
+# Plataforma completa en contenedores: 6 servicios + gateway + web (Caddy).
+#   docker compose build      (detrás de un proxy con inspección TLS: ver docs/despliegue.md)
+#   docker compose up -d
+# Solo Caddy publica puertos; servicios y gateway quedan en la red interna.
+# La configuración sale de .env (cadenas de Neon con sslmode=require, secretos). Nunca se copia a la imagen.
+
+x-servicio: &servicio
+  env_file: .env
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  mem_limit: 128m
+  networks: [interna]
+  environment: &urls
+    NODE_ENV: production
+    HOST: 0.0.0.0
+    CATALOGO_URL: http://catalogo:4001
+    IDENTIDAD_URL: http://identidad:4002
+    INVENTARIOS_URL: http://inventarios:4003
+    COMPRAS_URL: http://compras:4004
+    VENTAS_URL: http://ventas:4005
+    REPORTES_URL: http://reportes:4006
+
+services:
+  catalogo:
+    <<: *servicio
+    image: plataforma/catalogo
+    build: { context: ., args: { APP: services/catalogo, PORT: '4001' } }
+  identidad:
+    <<: *servicio
+    image: plataforma/identidad
+    build: { context: ., args: { APP: services/identidad, PORT: '4002' } }
+  inventarios:
+    <<: *servicio
+    image: plataforma/inventarios
+    build: { context: ., args: { APP: services/inventarios, PORT: '4003' } }
+    depends_on: [catalogo]
+  compras:
+    <<: *servicio
+    image: plataforma/compras
+    build: { context: ., args: { APP: services/compras, PORT: '4004' } }
+    depends_on: [catalogo, identidad, inventarios]
+  ventas:
+    <<: *servicio
+    image: plataforma/ventas
+    build: { context: ., args: { APP: services/ventas, PORT: '4005' } }
+    depends_on: [catalogo, identidad, inventarios]
+  reportes:
+    <<: *servicio
+    image: plataforma/reportes
+    build: { context: ., args: { APP: services/reportes, PORT: '4006' } }
+  gateway:
+    <<: *servicio
+    image: plataforma/gateway
+    build: { context: ., args: { APP: gateway, PORT: '8080' } }
+    depends_on: [catalogo, identidad, inventarios, compras, ventas, reportes]
+  web:
+    image: plataforma/web
+    build: { context: ., dockerfile: web/Dockerfile }
+    restart: unless-stopped
+    mem_limit: 128m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports: ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443']
+    volumes: [caddy_data:/data, caddy_config:/config]
+    networks: [interna]
+    depends_on: [gateway]
+
+networks:
+  interna: {}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

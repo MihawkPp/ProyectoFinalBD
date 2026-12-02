@@ -1,0 +1,41 @@
+# Caddy: sirve la web compilada y enruta /api al gateway (único punto de entrada).
+# SITE_ADDRESS = tu dominio (p. ej. app.midominio.com) → HTTPS automático con Let's Encrypt.
+# Sin SITE_ADDRESS escucha en :80 (solo para pruebas locales con docker compose).
+{
+	admin off
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# API: el gateway aplica JWT, roles, rate-limit, CORS y auditoría.
+	handle /api/* {
+		reverse_proxy {$GATEWAY_UPSTREAM:gateway:8080} {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Web (SPA): archivos con hash se cachean un año; el resto vuelve a index.html.
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

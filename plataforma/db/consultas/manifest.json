@@ -1,0 +1,152 @@
+[
+  {
+    "n": 1,
+    "archivo": "Q01.sql",
+    "titulo": "Inventario consolidado valorizado por producto y sede",
+    "interpretacion": "Valoriza el inventario por sede y producto (existencias × precio de lista). En Sede Norte los productos de mayor precio (SKU-0077 a SKU-0080, de Tecnología, Seguridad, Deportes y Hogar) concentran el mayor valor inmovilizado; varios de ellos están INACTIVOS y aun así tienen stock, lo que sugiere liquidarlos.",
+    "revisado": false
+  },
+  {
+    "n": 2,
+    "archivo": "Q02.sql",
+    "titulo": "Alertas de reabastecimiento (bajo minimo o agotado)",
+    "interpretacion": "Lista las combinaciones almacén–producto en nivel AGOTADO o bajo el mínimo, ordenadas por unidades faltantes. Los casos más críticos están en el Centro de Distribución (CD Mayorista y CD Devoluciones y Mermas) con existencia 0 frente a un mínimo de 10.",
+    "revisado": false
+  },
+  {
+    "n": 3,
+    "archivo": "Q03.sql",
+    "titulo": "Productos activos sin inventario en alguna sede (NOT EXISTS)",
+    "interpretacion": "Productos ACTIVOS que no tienen fila de inventario en alguna sede (NOT EXISTS). Solo aparece Sede Sur con los productos 73 a 76: el surtido de Sur no incluye los ids mayores a 72.",
+    "revisado": false
+  },
+  {
+    "n": 4,
+    "archivo": "Q04.sql",
+    "titulo": "Top 5 productos mas vendidos por sede y mes (CTE + DENSE_RANK)",
+    "interpretacion": "Top 5 de productos más vendidos por sede y mes con DENSE_RANK: los empates comparten puesto (p. ej. dos productos en el puesto 4 de Sede Norte en mayo), por eso un mes puede mostrar más de cinco filas.",
+    "revisado": false
+  },
+  {
+    "n": 5,
+    "archivo": "Q05.sql",
+    "titulo": "Ventas mensuales y variacion vs mes anterior (CTE + LAG)",
+    "interpretacion": "Ventas mensuales por sede y variación porcentual frente al mes anterior (LAG). El primer mes no tiene base de comparación; Sede Norte muestra alta volatilidad (de −29 % en junio a +70,76 % en julio y −39,18 % en octubre, mes de corte incompleto).",
+    "revisado": false
+  },
+  {
+    "n": 6,
+    "archivo": "Q06.sql",
+    "titulo": "Clientes multisede (GROUP BY + HAVING)",
+    "interpretacion": "Clientes que compraron en más de una sede (GROUP BY + HAVING). Los primeros compraron en las cuatro sedes; son candidatos a un programa de fidelización corporativo.",
+    "revisado": false
+  },
+  {
+    "n": 7,
+    "archivo": "Q07.sql",
+    "titulo": "Pedidos con saldo pendiente de pago (subconsulta + LEFT JOIN)",
+    "interpretacion": "Pedidos no anulados con saldo pendiente (total − pagos CONFIRMADO). Los saldos más altos corresponden a pedidos PENDIENTE sin ningún pago, concentrados en Sede Sur y el Centro de Distribución.",
+    "revisado": false
+  },
+  {
+    "n": 8,
+    "archivo": "Q08.sql",
+    "titulo": "Pedidos con 3 o mas productos distintos (HAVING)",
+    "interpretacion": "Pedidos con tres o más productos distintos (HAVING), es decir, las compras más diversificadas; predominan Sede Sur y el Centro de Distribución.",
+    "revisado": false
+  },
+  {
+    "n": 9,
+    "archivo": "Q09.sql",
+    "titulo": "Pedidos abiertos con mas de 15 dias de antiguedad",
+    "interpretacion": "Pedidos abiertos (PENDIENTE o CONFIRMADO) con más de 15 días de antigüedad a la fecha de corte. Hay pedidos de mayo con más de 175 días sin completarse: señal de cuellos de botella en despacho o de pedidos que deberían anularse.",
+    "revisado": false
+  },
+  {
+    "n": 10,
+    "archivo": "Q10.sql",
+    "titulo": "Demanda pendiente vs inventario disponible (CTE + subconsulta correlacionada)",
+    "interpretacion": "Compara la demanda de pedidos abiertos con el inventario del almacén que los atiende. Las filas en DEFICIT_PARA_DESPACHO (p. ej. SKU-0020 en Almacén Norte: demanda 16, stock 3) no se pueden despachar completas sin reabastecer o trasladar.",
+    "revisado": false
+  },
+  {
+    "n": 11,
+    "archivo": "Q11.sql",
+    "titulo": "Cumplimiento de proveedores (dias de retraso y puntualidad)",
+    "interpretacion": "Cumplimiento por proveedor: órdenes recibidas a tiempo y retraso promedio. Los proveedores 5 y 10 no entregaron ninguna orden en plazo (2,5 días de retraso promedio); los demás cumplen en 5 de 6 órdenes.",
+    "revisado": false
+  },
+  {
+    "n": 12,
+    "archivo": "Q12.sql",
+    "titulo": "Compras pendientes de recibir por orden y producto",
+    "interpretacion": "Detalle de compras pendientes por orden y producto (solicitado − recibido). Incluye órdenes PARCIAL con la mitad recibida y órdenes EMITIDA sin recepción.",
+    "revisado": false
+  },
+  {
+    "n": 13,
+    "archivo": "Q13.sql",
+    "titulo": "Transferencias en transito y dias transcurridos",
+    "interpretacion": "Transferencias DESPACHADA aún no recibidas y los días en tránsito a la fecha de corte. Todas salen del CD Principal; la más antigua lleva 49 días, lo que amerita seguimiento logístico.",
+    "revisado": false
+  },
+  {
+    "n": 14,
+    "archivo": "Q14.sql",
+    "titulo": "Discrepancias entre cantidad enviada y recibida en transferencias",
+    "interpretacion": "Transferencias recibidas con diferencia entre lo enviado y lo recibido. Solo la transferencia 4 (CD → Sur) presenta faltantes: 2 unidades en SKU-0014 y SKU-0015.",
+    "revisado": false
+  },
+  {
+    "n": 15,
+    "archivo": "Q15.sql",
+    "titulo": "Oportunidades de redistribucion entre sedes (excedente vs faltante)",
+    "interpretacion": "Sugiere traslados entre sedes: origen con excedente sobre su mínimo y destino en cero. Por ejemplo, Sede Occidente podría enviar 10 unidades de SKU-0007 al Centro de Distribución.",
+    "revisado": false
+  },
+  {
+    "n": 16,
+    "archivo": "Q16.sql",
+    "titulo": "Productos de baja rotacion (sin ventas en 90 dias, NOT EXISTS)",
+    "interpretacion": "Productos con stock y sin ventas en los últimos 90 días (NOT EXISTS). SKU-0073 y SKU-0011 inmovilizan 285 y 332 unidades (≈ 52,1 y 13,4 millones de pesos).",
+    "revisado": false
+  },
+  {
+    "n": 17,
+    "archivo": "Q17.sql",
+    "titulo": "Tasa de devolucion por producto y categoria (CTE)",
+    "interpretacion": "Tasa de devolución por producto (unidades devueltas / vendidas). Las tasas son bajas en general; la más alta es SKU-0017 (14,29 %), y Hogar y Decoración y Seguridad y Accesorios concentran los primeros puestos.",
+    "revisado": false
+  },
+  {
+    "n": 18,
+    "archivo": "Q18.sql",
+    "titulo": "Surtido Sede Norte vs Sede Sur (EXCEPT / INTERSECT)",
+    "partes": [
+      {
+        "id": "Q18a",
+        "titulo": "Productos en Sede Norte y no en Sede Sur (EXCEPT)"
+      },
+      {
+        "id": "Q18b",
+        "titulo": "Surtido compartido entre Sede Norte y Sede Sur (INTERSECT)"
+      }
+    ],
+    "interpretacion": "Dos partes. (a) EXCEPT: productos con inventario en Sede Norte y no en Sede Sur, los ids 73 a 80. (b) INTERSECT: 72 productos tienen inventario en ambas sedes. Juntas muestran que Sur maneja un surtido reducido frente a Norte.",
+    "revisado": false
+  },
+  {
+    "n": 19,
+    "archivo": "Q19.sql",
+    "titulo": "Clasificacion de vendedores por sede (RANK)",
+    "interpretacion": "Ranking de vendedores dentro de cada sede por valor facturado (RANK). En todas las sedes los dos vendedores tienen un número de pedidos parecido; la diferencia está en el valor promedio de cada pedido.",
+    "revisado": false
+  },
+  {
+    "n": 20,
+    "archivo": "Q20.sql",
+    "titulo": "Consolidado corporativo por sede + total general (CTE + UNION ALL)",
+    "interpretacion": "Consolidado corporativo por sede más una fila de total general (UNION ALL). El Centro de Distribución concentra el mayor stock y facturación, y es el origen de las 25 transferencias.",
+    "revisado": false
+  }
+]

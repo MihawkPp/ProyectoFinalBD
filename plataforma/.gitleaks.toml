@@ -1,0 +1,26 @@
+# Configuración de gitleaks: reglas por defecto + reglas propias del proyecto.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "neon-api-or-password"
+description = "Token o contraseña de Neon (prefijo npg_)"
+regex = '''npg_[A-Za-z0-9]{8,}'''
+tags = ["neon"]
+
+[[rules]]
+id = "postgres-url-con-contrasena"
+description = "Cadena postgresql:// con contraseña embebida"
+regex = '''postgres(?:ql)?://[A-Za-z0-9_.-]+:([^@\s'"<>$]{6,})@[A-Za-z0-9.-]+'''
+secretGroup = 1
+tags = ["database"]
+
+[allowlist]
+description = "Contraseñas de demostración documentadas (00_roles_neon.sql / README_NEON.md) y ejemplos sin valores"
+paths = [
+  # Sin anclar: cubre plataforma/db/ y la carpeta scripts/ de la raíz del repositorio (entrega inicial).
+  '''(db|scripts)/README_NEON\.md''',
+  '''(db|scripts)/00_roles_neon\.sql''',
+  '''\.env\.example''',
+]
+regexes = ['''PASS@ep-''', '''<PASSWORD>''', '''localonly''', '''ci_owner_password''']

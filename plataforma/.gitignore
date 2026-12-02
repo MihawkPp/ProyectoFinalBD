@@ -1,0 +1,32 @@
+# Secretos y entornos locales
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencias y artefactos
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+.vite/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Salidas de verificación que pueden contener datos
+docs/fase0/*.txt
+
+# Contexto local de agentes (no se versiona)
+CLAUDE.md
+.claude/
+
+# Editor / SO
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+.e2e-pids

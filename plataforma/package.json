@@ -1,0 +1,36 @@
+{
+  "name": "plataforma-empresa",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Plataforma empresarial sobre 6 microservicios (Neon + Node + React)",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter \"./services/**\" --filter ./gateway --filter ./web dev",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "db:integrity": "cd db && sha256sum -c CHECKSUMS.sha256",
+    "secrets": "node scripts/check-secrets.mjs",
+    "check": "pnpm db:integrity && pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build && pnpm secrets"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.10.1",
+    "tsup": "^8.5.0",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.0.0"
+  }
+}

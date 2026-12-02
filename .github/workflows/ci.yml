@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# El proyecto vive en la subcarpeta plataforma/ del repositorio (en la raíz están
+# Documentacion/ y scripts/ de la entrega inicial). Todos los `run` se ejecutan allí.
+defaults:
+  run:
+    working-directory: plataforma
+
+jobs:
+  secretos:
+    name: Secretos (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Instalar gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
+          sudo mv gitleaks /usr/local/bin/
+      - name: Buscar secretos en todo el repositorio
+        working-directory: .
+        run: gitleaks git . --no-banner --redact --config plataforma/.gitleaks.toml
+
+  calidad:
+    name: Lint, tipos, pruebas y build
+    runs-on: ubuntu-latest
+    services:
+      # Réplica efímera del modelo: se cargan los scripts db/ sin modificar (nunca Neon main).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: neondb_owner
+          POSTGRES_PASSWORD: ci_owner_password
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U neondb_owner" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: neondb_owner
+      PGPASSWORD: ci_owner_password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: plataforma/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: plataforma/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - name: Integridad de los scripts evaluados (db/00–08, 10)
+        run: pnpm db:integrity
+      - name: Cargar la réplica de pruebas
+        run: |
+          SVC_PWD=$(openssl rand -hex 16)
+          echo "::add-mask::$SVC_PWD"
+          echo "SVC_PWD=$SVC_PWD" >> "$GITHUB_ENV"
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE e_identidad"
+          psql -v ON_ERROR_STOP=1 -d e_identidad -q -f db/00_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_identidad -q -f db/02_identidad_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_identidad -q -v servicio=identidad -f db/09_app_tables.sql
+          psql -v ON_ERROR_STOP=1 -d e_identidad -q -v servicio=identidad -v pwd="$SVC_PWD" -v pwd_ro="$SVC_PWD" -f db/09_service_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE e_catalogo"
+          psql -v ON_ERROR_STOP=1 -d e_catalogo -q -f db/00_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_catalogo -q -f db/01_catalogo_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_catalogo -q -v servicio=catalogo -v pwd="$SVC_PWD" -v pwd_ro="$SVC_PWD" -f db/09_service_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE e_inventarios"
+          psql -v ON_ERROR_STOP=1 -d e_inventarios -q -f db/00_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_inventarios -q -f db/03_inventarios_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_inventarios -q -v servicio=inventarios -f db/09_app_tables.sql
+          psql -v ON_ERROR_STOP=1 -d e_inventarios -q -v servicio=inventarios -v pwd="$SVC_PWD" -v pwd_ro="$SVC_PWD" -f db/09_service_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE e_compras"
+          psql -v ON_ERROR_STOP=1 -d e_compras -q -f db/00_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_compras -q -f db/04_compras_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_compras -q -v servicio=compras -f db/09_app_tables.sql
+          psql -v ON_ERROR_STOP=1 -d e_compras -q -v servicio=compras -v pwd="$SVC_PWD" -v pwd_ro="$SVC_PWD" -f db/09_service_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE e_ventas"
+          psql -v ON_ERROR_STOP=1 -d e_ventas -q -f db/00_roles_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_ventas -q -f db/05_ventas_neon.sql
+          psql -v ON_ERROR_STOP=1 -d e_ventas -q -v servicio=ventas -f db/09_app_tables.sql
+          psql -v ON_ERROR_STOP=1 -d e_ventas -q -v servicio=ventas -v pwd="$SVC_PWD" -v pwd_ro="$SVC_PWD" -f db/09_service_roles_neon.sql
+          # Reportes: copia de db/06 con los servidores FDW apuntando a las bases locales (db/06 no se toca).
+          psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE e_reportes"
+          psql -v ON_ERROR_STOP=1 -d e_reportes -q -f db/00_roles_neon.sql
+          node scripts/fdw-local.mjs --port 5432 > "$RUNNER_TEMP/06_local.sql"
+          psql -v ON_ERROR_STOP=1 -d e_reportes -q -f "$RUNNER_TEMP/06_local.sql"
+          psql -v ON_ERROR_STOP=1 -d e_reportes -q -v servicio=reportes -v pwd="$SVC_PWD" \
+            -v ro_catalogo="$SVC_PWD" -v ro_identidad="$SVC_PWD" -v ro_inventarios="$SVC_PWD" \
+            -v ro_compras="$SVC_PWD" -v ro_ventas="$SVC_PWD" -f db/09_service_roles_neon.sql
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - name: Pruebas
+        run: pnpm test
+        env:
+          TEST_DATABASE_URL_IDENTIDAD: postgresql://svc_identidad:${{ env.SVC_PWD }}@localhost:5432/e_identidad
+          TEST_ADMIN_URL_IDENTIDAD: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_identidad
+          TEST_DATABASE_URL_CATALOGO: postgresql://svc_catalogo:${{ env.SVC_PWD }}@localhost:5432/e_catalogo
+          TEST_ADMIN_URL_CATALOGO: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_catalogo
+          TEST_DATABASE_URL_INVENTARIOS: postgresql://svc_inventarios:${{ env.SVC_PWD }}@localhost:5432/e_inventarios
+          TEST_ADMIN_URL_INVENTARIOS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_inventarios
+          TEST_DATABASE_URL_COMPRAS: postgresql://svc_compras:${{ env.SVC_PWD }}@localhost:5432/e_compras
+          TEST_ADMIN_URL_COMPRAS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_compras
+          TEST_DATABASE_URL_VENTAS: postgresql://svc_ventas:${{ env.SVC_PWD }}@localhost:5432/e_ventas
+          TEST_ADMIN_URL_VENTAS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_ventas
+          TEST_DATABASE_URL_REPORTES: postgresql://svc_reportes:${{ env.SVC_PWD }}@localhost:5432/e_reportes
+      - run: pnpm build
+      - name: Playwright (3 flujos contra la réplica de CI)
+        # E2E_PASSWORD: secreto del repositorio con la contraseña de los usuarios de demostración.
+        # Sin el secreto, las pruebas se marcan como omitidas (no fallan).
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ${{ env.SVC_PWD }}${{ env.SVC_PWD }}
+          INTERNAL_SERVICE_TOKEN: ${{ env.SVC_PWD }}
+          ALLOWED_ORIGINS: http://localhost:4173
+          CORS_ORIGIN: http://localhost:4173
+          COOKIE_SECURE: 'false'
+          OUTBOX_INTERVAL_SECONDS: '0'
+          DATABASE_URL_CATALOGO: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_catalogo
+          DATABASE_URL_IDENTIDAD: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_identidad
+          DATABASE_URL_INVENTARIOS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_inventarios
+          DATABASE_URL_COMPRAS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_compras
+          DATABASE_URL_VENTAS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_ventas
+          DATABASE_URL_REPORTES: postgresql://svc_reportes:${{ env.SVC_PWD }}@localhost:5432/e_reportes
+          E2E_BASE_URL: http://localhost:4173
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_ESCRITURAS: '1'
+        run: |
+          pnpm --filter @empresa/e2e exec playwright install --with-deps chromium
+          scripts/e2e-stack.sh start
+          pnpm --filter @empresa/e2e e2e
+          scripts/e2e-stack.sh stop
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: plataforma/e2e/playwright-report, retention-days: 7 }
+
+  imagenes:
+    name: Imágenes Docker
+    runs-on: ubuntu-latest
+    needs: calidad
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Construir las 8 imágenes (sin publicarlas)
+        run: docker compose build
+      - name: Tamaño y usuario sin privilegios
+        run: |
+          docker images 'plataforma/*' --format '{{.Repository}} {{.Size}}'
+          for i in catalogo identidad inventarios compras ventas reportes gateway; do
+            test "$(docker run --rm --entrypoint id plataforma/$i -un)" = node
+          done
