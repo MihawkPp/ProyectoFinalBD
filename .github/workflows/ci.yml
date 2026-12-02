@@ -40,6 +40,10 @@ jobs:
           POSTGRES_USER: neondb_owner
           POSTGRES_PASSWORD: ci_owner_password
           POSTGRES_DB: postgres
+          # postgres_fdw conecta a 127.0.0.1 dentro del contenedor. La imagen confía (trust) en esas
+          # conexiones, y un rol sin superusuario (svc_reportes) solo puede usar el FDW si el servidor
+          # remoto le pide contraseña (error 2F003). Así se exige SCRAM también en loopback, como en Neon.
+          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U neondb_owner" --health-interval 5s --health-timeout 5s --health-retries 10
