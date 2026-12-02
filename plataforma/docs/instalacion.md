@@ -294,7 +294,7 @@ Abre **http://localhost:5173**.
 - `COOKIE_SECURE=true`, `CORS_ORIGIN`/`ALLOWED_ORIGINS` con el dominio real y `VITE_DEMO_MODE=false`.
 - Secretos nuevos (`JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`) en el gestor de secretos del hosting, no en archivos.
 - Ejecuta `pnpm secrets` y `pnpm check` antes de subir cambios.
-- Para publicar en un servidor (Google Cloud Run, con despliegue automático desde GitHub) sigue [despliegue.md](./despliegue.md).
+- Para publicar en un servidor (AWS EC2 con Docker Compose y Caddy, despliegue automático desde GitHub) sigue [despliegue.md](./despliegue.md).
 
 ## 11. Actualizar a una nueva fase
 

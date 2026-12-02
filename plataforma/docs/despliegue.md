@@ -1,45 +1,24 @@
-# Despliegue en Google Cloud Run
+# Despliegue en AWS EC2 con Docker Compose y Caddy
 
-Resultado: los 8 contenedores corren en Cloud Run, cada uno como un servicio que se enciende con las peticiones y se apaga cuando nadie lo usa. Las bases siguen en Neon (rama `produccion`). Con el tráfico de una aplicación académica, el uso cabe en el nivel gratuito de Google Cloud.
+Resultado: una instancia EC2 con 8 contenedores (6 servicios, gateway y Caddy). Caddy es lo único expuesto a internet: sirve la web, obtiene el certificado HTTPS automáticamente y reenvía `/api` al gateway. Las bases siguen en Neon (rama `produccion`).
 
-**Cada push a `main` se despliega solo**: GitHub Actions corre todas las verificaciones y, si pasan, construye las imágenes, las sube a Artifact Registry y actualiza Cloud Run.
+Después de la primera instalación, **cada push a `main` se despliega solo**: GitHub Actions corre todas las verificaciones y, si pasan, entra por SSH al servidor y ejecuta `deploy/desplegar.sh`.
+
+Alternativa sin servidor (Google Cloud Run): [despliegue-cloudrun.md](despliegue-cloudrun.md).
 
 ```
-Navegador ─HTTPS─▶ web (Caddy, pública) ─X-Edge-Secret─▶ gateway (pública, solo acepta a Caddy)
-                                                          │ token IAM de Google
-                                                          ▼
-                         catalogo · identidad · inventarios · compras · ventas · reportes (privados)
-                                                          │ TLS
-                                                          ▼
-                                             Neon (6 proyectos, rama produccion)
+Internet ──443──▶ Caddy (web + TLS) ──▶ gateway:8080 ──▶ catalogo:4001 … reportes:4006 ──TLS──▶ Neon (6 proyectos, rama produccion)
 
-git push main ─▶ CI: gitleaks · calidad · Playwright · imágenes ─▶ Workload Identity ─▶ deploy/cloudrun/desplegar.sh
+git push main ──▶ CI: gitleaks · calidad · Playwright · imágenes ──▶ SSH ──▶ deploy/desplegar.sh ──▶ docker compose up -d
 ```
 
-¿Prefieres un servidor propio? La alternativa con una máquina virtual está en [despliegue-vm.md](despliegue-vm.md).
-
-## Cómo queda protegido
-
-| Capa            | Qué hace                                                                                                                                                                                                                               |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HTTPS           | Lo pone Google en la URL `https://web-….run.app` (o tu dominio). Caddy ya no pide certificados                                                                                                                                         |
-| web (Caddy)     | Única entrada para el navegador. Sirve la web y reenvía `/api` al gateway con `X-Edge-Secret` y una sola IP de cliente ya resuelta                                                                                                     |
-| gateway         | Tiene URL pública, pero con `EDGE_SECRET` responde 404 a todo lo que no venga de Caddy. Así nadie salta la auditoría ni el rate-limit, ni falsifica la IP que usa el bloqueo de login                                                  |
-| Seis servicios  | **Privados**: Cloud Run rechaza cualquier petición sin un token de identidad de Google. Se llaman entre sí con `X-Serverless-Authorization` (ver `packages/shared/src/cloud-run.ts`) y además siguen exigiendo JWT y `x-service-token` |
-| Secretos        | En Secret Manager. Cloud Run los inyecta como variables de entorno; no pasan por GitHub ni por los logs                                                                                                                                |
-| GitHub → Google | Sin llaves guardadas: Workload Identity Federation. Solo la rama `main` de este repositorio puede desplegar                                                                                                                            |
-
-## Diferencias con correr en un servidor
-
-- **Arranque en frío.** Tras unos 15 minutos sin uso, los contenedores se apagan. La primera carga después de eso despierta varios servicios y las bases de Neon, y puede tardar **5–15 segundos**; luego va normal. Antes de una demostración, abre la página un par de minutos antes.
-- **Reintentos de sagas.** En Cloud Run no hay CPU entre peticiones para el temporizador interno (`OUTBOX_INTERVAL_SECONDS=0`). Lo reemplaza Cloud Scheduler, que llama cada 30 minutos a `/internal/outbox/procesar` de compras y ventas (§5). El botón "Reintentar" de la interfaz sigue funcionando.
-- **Estado en memoria.** identidad corre con una sola instancia para que el bloqueo por intentos fallidos sea consistente; se reinicia cuando el servicio se apaga.
+Nada de la aplicación depende de AWS: los mismos pasos sirven para cualquier servidor Ubuntu con Docker (cambian §1 y §2). No se usa RDS: las bases siguen en Neon.
 
 ## 0. Antes de empezar (obligatorio)
 
-Todo esto se hace en la rama **`produccion`** de cada proyecto Neon, que es la que usará el despliegue. Tu equipo sigue trabajando contra `dev` con su propio `.env`.
+Todo esto se hace en la rama **`produccion`** de cada proyecto Neon, que es la que usará el servidor. Tu equipo sigue trabajando contra `dev` con su propio `.env`.
 
-1. **Tablas de la aplicación.** En el SQL Editor de Neon, rama `produccion`, rol `neondb_owner`, pega y ejecuta el script de cada proyecto (solo crean tablas `app_*` y se pueden repetir sin problema):
+1. **Tablas de la aplicación.** En el SQL Editor de Neon, rama `produccion`, rol `neondb_owner`, pega y ejecuta el script de cada proyecto (solo crean tablas `app_*`, se pueden repetir sin problema):
 
    | Proyecto              | Script                                        |
    | --------------------- | --------------------------------------------- |
@@ -51,100 +30,192 @@ Todo esto se hace en la rama **`produccion`** de cada proyecto Neon, que es la q
    Sin estas tablas el login falla (no hay dónde guardar el refresh token) y las sagas no funcionan.
 
 2. **Logins de demostración apagados.** Hay dos tipos y ambos tienen contraseñas públicas:
-   - Los logins de base de datos `u_*` de `00_roles_neon.sql`: apágalos con `psql "<cadena directa de neondb_owner>" -v estado=OFF -f db/09_demo_logins_toggle.sql` en cada proyecto (Cloud Shell trae `psql`).
-   - Los usuarios de la aplicación (`user_1` … `user_21`): después del primer despliegue (§5), crea tu administrador real en _Administración → Usuarios_, entra con él e **inactiva** los de demostración. Su contraseña está en el repositorio público.
-
-3. **Roles de mínimo privilegio (recomendado).** Ejecuta `db/09_service_roles_neon.sql` con `psql` en cada proyecto (ver [instalación §10](instalacion.md#10-antes-de-publicar)) y usa cadenas con `svc_<servicio>` en el paso §2 en lugar de `neondb_owner`.
-
+   - Los logins de base de datos `u_*` de `00_roles_neon.sql`: apágalos con `psql "<cadena directa de neondb_owner>" -v estado=OFF -f db/09_demo_logins_toggle.sql` en cada proyecto (desde el servidor, ver §4, o desde tu equipo).
+   - Los usuarios de la aplicación sembrados (`user_1` … `user_21`): después del primer arranque (§6), crea tu usuario administrador real en _Administración → Usuarios_, entra con él e **inactiva** los de demostración. Su contraseña está en el repositorio público.
+3. **Roles de mínimo privilegio (recomendado).** Ejecuta `db/09_service_roles_neon.sql` con `psql` en cada proyecto (ver [instalación §10](instalacion.md#10-antes-de-publicar)) y usa `svc_<servicio>` en las `DATABASE_URL_*` del servidor en lugar de `neondb_owner`.
 4. **Las pruebas con escrituras** (bloques B/C/D de `08`, Playwright con `E2E_ESCRITURAS=1`) **nunca** se ejecutan contra `produccion`.
 
-## 1. Crear el proyecto de Google Cloud
+## 1. Crear la instancia EC2
 
-1. Entra a [console.cloud.google.com](https://console.cloud.google.com) con tu cuenta de Google.
-2. Arriba, en el selector de proyectos → **Proyecto nuevo** → nombre `plataforma-bd` (o el que quieras) → **Crear**. Anota el **ID del proyecto** que aparece debajo del nombre.
-3. **Facturación**: ☰ → **Facturación** → vincula una cuenta de facturación al proyecto (pide tarjeta; Google no cobra mientras el uso quede en el nivel gratuito).
-4. **Alerta de costo**: ☰ → **Facturación → Presupuestos y alertas → Crear presupuesto** → monto **1 USD** → alertas al 50 %, 90 % y 100 %. Así te avisa por correo antes de cualquier cobro real.
+En la consola de AWS, con la región **`us-east-1` (N. Virginia)** seleccionada arriba a la derecha (la misma de Neon: menos latencia), ve a **EC2 → Instances → Launch instances**. Las cuentas nuevas del plan gratuito pueden quedar limitadas a **`us-east-2` (Ohio)**: también sirve, porque está muy cerca de Virginia. No hace falta activar las funciones avanzadas para cambiar de región.
 
-Costo esperado: Cloud Run, Cloud Scheduler (2 de las 3 tareas gratuitas) y Artifact Registry (se conservan solo 3 versiones por imagen) quedan en el nivel gratuito con poco tráfico. Secret Manager cobra unos centavos al mes por los 9 secretos (incluye 6 gratis). Revisa las condiciones vigentes del nivel gratuito en la documentación de Google Cloud.
+| Opción         | Valor                                                                                                                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name           | `plataforma`                                                                                                                                                                                          |
+| AMI            | **Ubuntu Server 24.04 LTS**, arquitectura **64-bit (x86)** (o **64-bit (Arm)** si eliges un tipo `t4g`)                                                                                               |
+| Instance type  | Uno marcado **Free tier eligible** con **al menos 2 GB**: `t3.small` (x86) o `t4g.small` (Arm). Si aparece `c7i-flex.large` o `m7i-flex.large` como elegible, es mejor (4–8 GB, construye más rápido) |
+| Key pair       | **Create new key pair** → tipo `ED25519`, formato `.pem` → se descarga; guárdalo fuera del repositorio (p. ej. `C:\Users\<tú>\.ssh\aws-plataforma.pem`)                                               |
+| Network        | VPC por defecto, **Auto-assign public IP: Enable**                                                                                                                                                    |
+| Security group | **Create security group** con tres reglas de entrada (ver §2)                                                                                                                                         |
+| Storage        | **30 GB gp3** (el nivel gratuito incluye hasta 30 GB)                                                                                                                                                 |
 
-## 2. Preparar el proyecto (una sola vez, en Cloud Shell)
+- **Costo**: las cuentas nuevas tienen un plan gratuito con créditos por tiempo limitado, y la IP pública se cobra por hora (se descuenta de los créditos). Crea una alerta en **Billing → Budgets → Create budget → Zero spend budget** para que AWS te avise antes de cualquier cobro. Revisa las condiciones vigentes de tu cuenta.
+- **No hace falta RDS**: las bases siguen en Neon. EC2 solo corre los contenedores.
+- **IP fija (recomendado)**: la IP pública cambia si la instancia se detiene. En **EC2 → Elastic IPs → Allocate Elastic IP address** reserva una y luego **Actions → Associate Elastic IP address** con la instancia. Usa esa IP en el dominio (§3).
 
-Abre **Cloud Shell** (el ícono `>_` arriba a la derecha de la consola). Ya trae `gcloud` con tu sesión, `git` y `psql`. Ahí:
+## 2. Abrir los puertos (security group)
 
-```bash
-gcloud config set project <ID-del-proyecto>
-git clone https://github.com/MihawkPp/ProyectoFinalBD.git
-bash ProyectoFinalBD/plataforma/deploy/cloudrun/preparar.sh
+Reglas de entrada del security group de la instancia (_Instance → Security → Security groups → Edit inbound rules_):
+
+| Tipo  | Puerto | Origen      |
+| ----- | ------ | ----------- |
+| SSH   | 22     | `0.0.0.0/0` |
+| HTTP  | 80     | `0.0.0.0/0` |
+| HTTPS | 443    | `0.0.0.0/0` |
+
+El 22 queda abierto a cualquier origen porque GitHub Actions entra desde IPs que cambian. El acceso es solo con llave (la imagen de Ubuntu no acepta contraseñas) y la llave del CI solo puede ejecutar el despliegue (§7). Nada más: el gateway y los servicios no se publican. En AWS no hay que tocar iptables.
+
+## 3. Dominio
+
+Caddy necesita un nombre de dominio para pedir el certificado HTTPS.
+
+- **Con dominio propio**: crea un registro `A` (p. ej. `app.midominio.com`) apuntando a la Elastic IP.
+- **Gratis con DuckDNS**: entra a [duckdns.org](https://www.duckdns.org), inicia sesión con GitHub o Google, crea un subdominio (p. ej. `plataforma-bd.duckdns.org`) y escribe la Elastic IP en _current ip_ → **update ip**.
+
+Comprueba desde tu equipo que el nombre ya resuelve a la IP: `nslookup plataforma-bd.duckdns.org`.
+
+## 4. Preparar el servidor
+
+Desde PowerShell en tu equipo (Windows trae `ssh`). El primer comando deja la llave legible solo por ti; sin eso `ssh` la rechaza:
+
+```powershell
+icacls "$env:USERPROFILE\.ssh\aws-plataforma.pem" /inheritance:r /grant:r "$($env:USERNAME):R"
+ssh -i "$env:USERPROFILE\.ssh\aws-plataforma.pem" ubuntu@<ip-elastica>
 ```
 
-El script (`deploy/cloudrun/preparar.sh`) es idempotente y hace todo lo de Google Cloud:
+Ya dentro del servidor:
 
-- Comprueba la facturación y activa las APIs (Cloud Run, Artifact Registry, Secret Manager, IAM, Cloud Scheduler).
-- Crea el registro de imágenes `plataforma` en `us-east4` (Virginia, junto a Neon) con limpieza automática.
-- Crea dos cuentas de servicio: `plataforma-run` (la usan los contenedores) y `plataforma-deploy` (la usa GitHub).
-- **Te pide las 6 cadenas de Neon** de la rama `produccion` (pooled, con `sslmode=require`, sin `&channel_binding=require`). Se escriben a ciegas: no se ven en pantalla ni quedan en el historial. Se copian de Neon → proyecto → **Connect** → rama `produccion`.
-- Genera `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` y `EDGE_SECRET` aleatorios (nadie necesita verlos).
-- Configura Workload Identity Federation para que solo la rama `main` de `MihawkPp/ProyectoFinalBD` pueda desplegar.
+```bash
+# Sistema al día y actualizaciones de seguridad automáticas
+sudo apt-get update && sudo apt-get -y upgrade
+sudo apt-get install -y unattended-upgrades git postgresql-client
+sudo dpkg-reconfigure -plow unattended-upgrades
 
-Al final imprime cinco valores. Si más adelante necesitas cambiar una cadena de Neon, vuelve a ejecutarlo con `REEMPLAZAR=1 bash …/preparar.sh`.
+# Memoria de intercambio: con 2 GB, construir las 8 imágenes a la vez puede quedarse sin memoria
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
-## 3. Variables en GitHub
+# Docker
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker ubuntu
 
-En el repositorio: **Settings → Secrets and variables → Actions → pestaña _Variables_ → New repository variable**. Crea las cinco que imprimió el script (no son secretos: no dan acceso por sí solas):
+exit   # sal y vuelve a entrar para que el grupo docker tenga efecto
+```
 
-| Variable             | Ejemplo                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| `GCP_PROJECT_ID`     | `plataforma-bd`                                                                        |
-| `GCP_PROJECT_NUMBER` | `123456789012`                                                                         |
-| `GCP_REGION`         | `us-east4`                                                                             |
-| `GCP_WIF_PROVIDER`   | `projects/123456789012/locations/global/workloadIdentityPools/github/providers/github` |
-| `GCP_DEPLOY_SA`      | `plataforma-deploy@plataforma-bd.iam.gserviceaccount.com`                              |
+## 5. Clonar el repositorio y crear el `.env` del servidor
 
-Opcional: `PUBLIC_ORIGIN` = `https://app.midominio.com` si mapeas un dominio propio a la web (§7).
+```bash
+git clone https://github.com/MihawkPp/ProyectoFinalBD.git ~/ProyectoFinalBD
+cd ~/ProyectoFinalBD/plataforma
+cp .env.example .env && chmod 600 .env
+openssl rand -base64 48   # ejecútalo dos veces: un valor para JWT_SECRET y otro para INTERNAL_SERVICE_TOKEN
+nano .env
+```
 
-Mientras `GCP_PROJECT_ID` no exista, el trabajo de despliegue se omite y el CI sigue en verde.
+Este `.env` vive **solo en el servidor**: no está en el repositorio, el despliegue automático no lo toca y nunca se copia a una imagen. Valores:
 
-## 4. Primer despliegue
+| Variable                               | Valor                                                                                                                                                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL_*` (6)                   | Cadenas **pooled** de la rama **`produccion`** de cada proyecto, con `sslmode=require` y sin `&channel_binding=require`. Rol `svc_<servicio>` si los creaste (§0.3). En producción el servicio no arranca sin `sslmode=require` |
+| `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` | Los dos valores de `openssl rand`, distintos entre sí y distintos a los de tu equipo                                                                                                                                            |
+| `CORS_ORIGIN`, `ALLOWED_ORIGINS`       | `https://plataforma-bd.duckdns.org` (tu dominio exacto, con `https://`)                                                                                                                                                         |
+| `COOKIE_SECURE`                        | `true`                                                                                                                                                                                                                          |
+| `SITE_ADDRESS`                         | `plataforma-bd.duckdns.org` (sin `https://`; Caddy pide el certificado para este nombre)                                                                                                                                        |
+| `REPORT_CUTOFF_DATE`                   | `2026-10-31`                                                                                                                                                                                                                    |
+| `APP_TIMEZONE`                         | `America/Bogota`                                                                                                                                                                                                                |
+| `VITE_DEMO_MODE`                       | `false`                                                                                                                                                                                                                         |
 
-Haz un push a `main` (o, en la pestaña **Actions**, vuelve a ejecutar el último run). El trabajo **Desplegar en Cloud Run** (`deploy/cloudrun/desplegar.sh`):
+Las cadenas se copian de Neon → proyecto → **Connect** → rama `produccion` → _Pooled connection_. Escríbelas directamente en el `nano` del servidor; no las pegues en chats ni issues.
 
-1. Construye las 8 imágenes y las sube a Artifact Registry con la etiqueta del commit.
-2. Despliega los seis servicios como **privados**, luego el gateway y la web como públicos.
-3. Espera a que `https://web-<número>.us-east4.run.app/api/estado` muestre los seis servicios en `"lista"` (hasta ~3 minutos la primera vez).
+## 6. Primer arranque
 
-La URL de la aplicación sale al final del log del trabajo y en la consola: ☰ → **Cloud Run** → servicio `web`.
+```bash
+cd ~/ProyectoFinalBD/plataforma
+./deploy/desplegar.sh
+```
 
-## 5. Después del primer despliegue
+El script actualiza el código, construye las 8 imágenes en el servidor (la primera vez tarda varios minutos), levanta los contenedores y espera a que todos queden sanos. Luego:
 
-1. **Reintentos de sagas**: en Cloud Shell, `bash ProyectoFinalBD/plataforma/deploy/cloudrun/preparar.sh programador`. Crea dos tareas de Cloud Scheduler (`outbox-compras`, `outbox-ventas`) que corren cada 30 minutos con un token de identidad de la cuenta `plataforma-run`. El token interno queda guardado en la configuración de esas tareas, visible solo para los dueños del proyecto.
-2. **Termina §0.2**: crea tu administrador real e inactiva `user_1` … `user_21`.
-3. Abre la URL de `web` y comprueba que inicias sesión, que el tablero carga y que un despacho de prueba descuenta inventario.
+```bash
+docker compose ps                                       # todos "healthy"; web "running"
+curl -s https://plataforma-bd.duckdns.org/api/estado     # los seis servicios en "lista"
+```
 
-## 6. Operación
+Abre `https://plataforma-bd.duckdns.org` en el navegador: debe cargar con candado. La primera petición puede tardar unos segundos si Neon estaba suspendido. Si el certificado falla, revisa §2 y §3 y mira `docker compose logs web`.
 
-| Tarea                               | Cómo                                                                                                                                 |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Publicar un cambio                  | Push a `main`                                                                                                                        |
-| Cambio de base de datos (`db/09_*`) | Ejecútalo **antes** del push, primero en `dev` y luego en `produccion`. El despliegue no ejecuta SQL                                 |
-| Cambiar una cadena de Neon          | `REEMPLAZAR=1 bash …/preparar.sh` y luego vuelve a ejecutar el último despliegue en _Actions_ (Cloud Run lee `:latest` al desplegar) |
-| Ver logs                            | Consola → **Cloud Run** → servicio → **Registros** (JSON, sin cadenas de conexión)                                                   |
-| Estado                              | `curl -s https://web-<número>.us-east4.run.app/api/estado`                                                                           |
-| Volver a una versión anterior       | Consola → Cloud Run → servicio → **Revisiones** → enviar el tráfico a la anterior; o `git revert` y push                             |
-| Pausar todo                         | No hace falta: sin tráfico no hay instancias ni cobro de CPU                                                                         |
-| Copias de seguridad                 | Neon: historial y ramas (punto en el tiempo). Cloud Run no guarda datos de negocio                                                   |
+Ahora termina §0.2: crea tu administrador real e inactiva `user_1` … `user_21`.
 
-## 7. Dominio propio (opcional)
+## 7. Despliegue automático desde GitHub
 
-Con la URL `https://web-….run.app` basta. Si tienes un dominio: consola → **Cloud Run → Administrar dominios personalizados** → asigna el dominio al servicio `web` y crea en tu proveedor los registros DNS que indique. Luego crea la variable `PUBLIC_ORIGIN` en GitHub (§3) y vuelve a desplegar, para que CORS y las cookies acepten ese origen.
+El trabajo **Desplegar en la VM (EC2)** de `.github/workflows/ci.yml` corre solo en push a `main`, solo si pasaron gitleaks, calidad, Playwright e imágenes, y solo si existe la variable `DEPLOY_HOST`. Mientras no la crees, se omite.
 
-## 8. Lista de verificación final
+**a) Llave exclusiva para el CI.** En PowerShell, en tu equipo:
+
+```powershell
+ssh-keygen -t ed25519 -N '""' -C "github-despliegue" -f "$env:USERPROFILE\.ssh\github-despliegue"
+Get-Content "$env:USERPROFILE\.ssh\github-despliegue.pub"
+```
+
+**b) Autorizarla en el servidor solo para desplegar.** En el servidor, agrega una línea al final de `~/.ssh/authorized_keys` (con `nano ~/.ssh/authorized_keys`), pegando la llave pública después del prefijo:
+
+```
+command="/home/ubuntu/ProyectoFinalBD/plataforma/deploy/desplegar.sh",restrict ssh-ed25519 AAAA…(tu llave pública)… github-despliegue
+```
+
+`command=` hace que esa llave **solo** pueda ejecutar el script de despliegue (sin consola, sin túneles), aunque alguien la robara. Tu llave personal de AWS (la primera línea del archivo) sigue funcionando normal. No borres esa primera línea.
+
+**c) Huella del servidor.** En el servidor, cambiando el nombre por tu dominio (el mismo valor que pondrás en `DEPLOY_HOST`):
+
+```bash
+echo "plataforma-bd.duckdns.org $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+```
+
+**d) GitHub.** En el repositorio: **Settings → Secrets and variables → Actions**:
+
+| Dónde                 | Nombre               | Valor                                                                                                                             |
+| --------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Pestaña **Variables** | `DEPLOY_HOST`        | `plataforma-bd.duckdns.org` (o la Elastic IP)                                                                                     |
+| Pestaña **Secrets**   | `DEPLOY_SSH_KEY`     | El contenido completo de `github-despliegue` (la llave **privada**, sin `.pub`), incluidas las líneas `-----BEGIN…` y `-----END…` |
+| Pestaña **Secrets**   | `DEPLOY_KNOWN_HOSTS` | La línea que imprimió el paso c                                                                                                   |
+
+Luego puedes borrar la llave privada de tu equipo (`github-despliegue`): ya solo la necesita GitHub. Si la pierdes, generas otra y repites a–d.
+
+**e) Probar.** Haz cualquier cambio, commit y push a `main`. En la pestaña **Actions** el trabajo _Desplegar en la VM (EC2)_ muestra la salida de `desplegar.sh`. Si un servicio no arranca, queda en rojo con los últimos logs y el resto de contenedores sigue con lo que ya corría.
+
+## 8. Operación
+
+| Tarea                                    | Cómo                                                                                                                 |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Publicar un cambio                       | Push a `main` (automático, §7). A mano en el servidor: `~/ProyectoFinalBD/plataforma/deploy/desplegar.sh`            |
+| Cambio de base de datos (`db/09_*`)      | Ejecútalo **antes** del push, primero en `dev` y luego en `produccion`. El despliegue no ejecuta SQL                 |
+| Cambiar el `.env` del servidor           | `nano .env` y luego `docker compose up -d --force-recreate` (los contenedores no releen `.env` solos)                |
+| Ver logs (JSON, sin cadenas de conexión) | `docker compose logs -f --tail=100 gateway`                                                                          |
+| Estado                                   | `docker compose ps` y `curl -s https://<dominio>/api/estado`                                                         |
+| Uso de memoria                           | `docker stats --no-stream`                                                                                           |
+| Volver a una versión anterior            | Haz `git revert` del commit problemático y push: se despliega la versión corregida                                   |
+| Copias de seguridad                      | Neon: historial y ramas (punto en el tiempo). El servidor no guarda datos de negocio, solo los certificados de Caddy |
+
+Monitoreo sugerido: un chequeo externo gratuito (UptimeRobot) a `https://<dominio>/api/estado` cada 5 minutos.
+
+## 9. Construir detrás de un proxy corporativo
+
+Si la red inspecciona TLS y `pnpm install` falla con `SELF_SIGNED_CERT_IN_CHAIN`, pasa el certificado como **secreto de build** (no queda en la imagen):
+
+```bash
+docker build --secret id=ca,src=/ruta/ca-corporativa.crt --build-arg APP=services/catalogo --build-arg PORT=4001 -t plataforma/catalogo .
+```
+
+## 10. Lista de verificación final
 
 - [ ] Tablas `app_*` creadas en `produccion` de identidad, inventarios, compras y ventas.
 - [ ] Logins `u_*` apagados y usuarios `user_1` … `user_21` inactivos; existe un administrador real.
-- [ ] Presupuesto con alertas creado en Facturación.
-- [ ] Cadenas de Neon en Secret Manager apuntan a `produccion`, con `sslmode=require` (y `svc_<servicio>` si se crearon).
-- [ ] Los seis servicios de datos aparecen en Cloud Run con **Autenticación requerida**; solo `web` y `gateway` permiten acceso público.
-- [ ] `https://gateway-<número>.us-east4.run.app/api/estado` llamado directamente responde 404 (solo acepta a Caddy).
-- [ ] `/api/estado` desde la web muestra todo `"lista"`.
-- [ ] Tareas `outbox-compras` y `outbox-ventas` en Cloud Scheduler.
-- [ ] El último push a `main` terminó con _Desplegar en Cloud Run_ en verde.
+- [ ] `DATABASE_URL_*` del servidor apuntan a `produccion`, con `sslmode=require` (y `svc_<servicio>` si se crearon).
+- [ ] `COOKIE_SECURE=true`, `VITE_DEMO_MODE=false`, `CORS_ORIGIN`/`ALLOWED_ORIGINS` con el dominio exacto.
+- [ ] Security group: solo 22, 80 y 443.
+- [ ] `https://` carga con candado; `http://` redirige.
+- [ ] `/docs` de los servicios no es accesible (no se publican; además `NODE_ENV=production` los apaga).
+- [ ] `docker compose ps` todo sano; `/api/estado` todo `"lista"`.
+- [ ] El `.env` del servidor tiene permisos `600` y no está en el repositorio.
+- [ ] Variable `DEPLOY_HOST` y secretos `DEPLOY_*` creados; la llave del CI tiene `command=` y `restrict` en `authorized_keys`.
+- [ ] Un push de prueba a `main` terminó con el trabajo _Desplegar en la VM (EC2)_ en verde.

@@ -200,3 +200,30 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - name: Construir, subir y desplegar
         run: bash deploy/cloudrun/desplegar.sh
+
+  desplegar-vm:
+    name: Desplegar en la VM (EC2)
+    runs-on: ubuntu-latest
+    # Igual que Cloud Run: tras calidad e imágenes, solo en push a main y solo si el servidor está
+    # configurado (variable DEPLOY_HOST y secretos DEPLOY_*, ver plataforma/docs/despliegue.md §7).
+    needs: [calidad, imagenes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    concurrency: { group: despliegue-vm, cancel-in-progress: false }
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Desplegar por SSH
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        # La llave solo puede ejecutar deploy/desplegar.sh (comando forzado en authorized_keys del servidor).
+        # known_hosts fijo: no se acepta una huella nueva sin que la cambies tú en los secretos.
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "ubuntu@$DEPLOY_HOST"
