@@ -23,4 +23,14 @@ paths = [
   '''(db|scripts)/00_roles_neon\.sql''',
   '''\.env\.example''',
 ]
-regexes = ['''PASS@ep-''', '''<PASSWORD>''', '''localonly''', '''ci_owner_password''']
+# Falsos positivos de la regla genérica en pruebas: claves de idempotencia de ejemplo
+# ('prueba-…'), la contraseña inválida a propósito de e2e/acceso y el ejemplo del PDF de instalación.
+regexes = [
+  '''PASS@ep-''',
+  '''<PASSWORD>''',
+  '''localonly''',
+  '''ci_owner_password''',
+  '''^prueba-[a-z0-9-]+$''',
+  '''^NoEsLaClave_123$''',
+  '''npg_TuClaveReal''',
+]

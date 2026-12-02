@@ -49,7 +49,10 @@ for (const [servicio, proyecto] of Object.entries(proyectos)) {
     }
     if (pila.every(Boolean)) lineas.push(linea);
   }
-  const texto = lineas.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+  const texto = lineas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trimEnd();
   const encabezado = `-- =====================================================================
 -- 09_app_tables_${servicio}.sql  -  GENERADO por scripts/sql-editor.mjs; no editar a mano.
 -- Fuente: db/09_app_tables.sql (servicio=${servicio}).
