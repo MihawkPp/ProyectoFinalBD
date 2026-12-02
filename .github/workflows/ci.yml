@@ -44,7 +44,7 @@ jobs:
           # conexiones, y un rol sin superusuario (svc_reportes) solo puede usar el FDW si el servidor
           # remoto le pide contraseña (error 2F003). Así se exige SCRAM también en loopback, como en Neon.
           POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-        ports: ['5432:5432']
+        ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U neondb_owner" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -56,7 +56,12 @@ jobs:
       - uses: pnpm/action-setup@v4
         with: { package_json_file: plataforma/package.json }
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm, cache-dependency-path: plataforma/pnpm-lock.yaml }
+        with:
+          {
+            node-version: 22,
+            cache: pnpm,
+            cache-dependency-path: plataforma/pnpm-lock.yaml,
+          }
       - run: pnpm install --frozen-lockfile
       - name: Integridad de los scripts evaluados (db/00–08, 10)
         run: pnpm db:integrity
@@ -124,8 +129,8 @@ jobs:
           INTERNAL_SERVICE_TOKEN: ${{ env.SVC_PWD }}
           ALLOWED_ORIGINS: http://localhost:4173
           CORS_ORIGIN: http://localhost:4173
-          COOKIE_SECURE: 'false'
-          OUTBOX_INTERVAL_SECONDS: '0'
+          COOKIE_SECURE: "false"
+          OUTBOX_INTERVAL_SECONDS: "0"
           DATABASE_URL_CATALOGO: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_catalogo
           DATABASE_URL_IDENTIDAD: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_identidad
           DATABASE_URL_INVENTARIOS: postgresql://neondb_owner:ci_owner_password@localhost:5432/e_inventarios
@@ -134,7 +139,7 @@ jobs:
           DATABASE_URL_REPORTES: postgresql://svc_reportes:${{ env.SVC_PWD }}@localhost:5432/e_reportes
           E2E_BASE_URL: http://localhost:4173
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_ESCRITURAS: '1'
+          E2E_ESCRITURAS: "1"
         run: |
           pnpm --filter @empresa/e2e exec playwright install --with-deps chromium
           scripts/e2e-stack.sh start
@@ -142,7 +147,12 @@ jobs:
           scripts/e2e-stack.sh stop
       - uses: actions/upload-artifact@v4
         if: failure()
-        with: { name: playwright-report, path: plataforma/e2e/playwright-report, retention-days: 7 }
+        with:
+          {
+            name: playwright-report,
+            path: plataforma/e2e/playwright-report,
+            retention-days: 7,
+          }
 
   imagenes:
     name: Imágenes Docker
@@ -159,3 +169,35 @@ jobs:
           for i in catalogo identidad inventarios compras ventas reportes gateway; do
             test "$(docker run --rm --entrypoint id plataforma/$i -un)" = node
           done
+
+  desplegar:
+    name: Desplegar en Oracle Cloud
+    runs-on: ubuntu-latest
+    # Solo después de que pasen calidad (incluye Playwright) e imágenes, y solo en push a main.
+    needs: [calidad, imagenes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Un despliegue a la vez; uno nuevo espera a que termine el anterior.
+    concurrency: { group: despliegue-produccion, cancel-in-progress: false }
+    defaults:
+      run:
+        working-directory: .
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - name: Servidor sin configurar
+        if: env.DEPLOY_HOST == ''
+        run: echo "::notice::Falta el secreto DEPLOY_HOST; no se despliega (ver plataforma/docs/despliegue.md §7)."
+      - name: Desplegar por SSH
+        if: env.DEPLOY_HOST != ''
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        # La llave solo puede ejecutar deploy/desplegar.sh (comando forzado en authorized_keys del servidor).
+        # known_hosts fijo: no se acepta una huella nueva sin que la cambies tú en los secretos.
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "ubuntu@$DEPLOY_HOST"

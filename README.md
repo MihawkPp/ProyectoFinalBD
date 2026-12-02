@@ -84,7 +84,7 @@ pnpm dev               # servicios + gateway + web en http://localhost:5173
 | ------------------------------------------------------ | ----------------------------------------------------- |
 | [README técnico](plataforma/README.md)                 | Resumen de la aplicación, estructura y comandos       |
 | [Instalación](plataforma/docs/instalacion.md)          | Instalar desde cero: Neon, scripts, `.env` y arranque |
-| [Despliegue](plataforma/docs/despliegue.md)            | Publicar en AWS EC2 con Docker Compose y HTTPS        |
+| [Despliegue](plataforma/docs/despliegue.md)            | Publicar en Oracle Cloud con Docker Compose y HTTPS   |
 | [Manual de usuario](plataforma/docs/manual-usuario.md) | Uso de cada módulo según el rol                       |
 | [API](plataforma/docs/api.md)                          | Rutas, convenciones y errores                         |
 | [Arquitectura](plataforma/docs/arquitectura.md)        | Sagas, BFF y seguridad por capas                      |

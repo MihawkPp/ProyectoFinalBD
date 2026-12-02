@@ -294,7 +294,7 @@ Abre **http://localhost:5173**.
 - `COOKIE_SECURE=true`, `CORS_ORIGIN`/`ALLOWED_ORIGINS` con el dominio real y `VITE_DEMO_MODE=false`.
 - Secretos nuevos (`JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`) en el gestor de secretos del hosting, no en archivos.
 - Ejecuta `pnpm secrets` y `pnpm check` antes de subir cambios.
-- Para publicar en un servidor (EC2 + Docker Compose + Caddy con HTTPS) sigue [despliegue.md](./despliegue.md).
+- Para publicar en un servidor (Oracle Cloud + Docker Compose + Caddy con HTTPS) sigue [despliegue.md](./despliegue.md).
 
 ## 11. Actualizar a una nueva fase
 
