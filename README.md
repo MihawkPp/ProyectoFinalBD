@@ -7,7 +7,9 @@ El proyecto tiene dos partes:
 1. **El diseño de la base de datos** (lo evaluado): modelo entidad-relación, diccionario de datos, fragmentación y los scripts SQL para **6 proyectos Neon (PostgreSQL 17)**, uno por dominio, con reportes integrados mediante `postgres_fdw`.
 2. **Una aplicación web funcional** construida sobre esas bases **sin modificar los scripts evaluados**: 6 microservicios, un gateway y una interfaz en React.
 
-> **Sitio publicado:** _pendiente de despliegue_.
+> **Sitio publicado:** **https://plataforma-bd.duckdns.org**
+>
+> Las credenciales de acceso las entrega el equipo. Los usuarios de demostración del enunciado están desactivados en el sitio publicado.
 
 ## Contenido del repositorio
 
@@ -68,6 +70,12 @@ Navegador ─HTTPS─▶ Caddy (web + TLS) ─/api─▶ gateway ─┬▶ catal
 - **Seis roles:** Administrador, Gerencia, Inventario, Compras, Vendedor y Auditor. Inventario y Vendedor solo ven su sede.
 
 **Tecnologías:** Node.js 22, TypeScript, Fastify, Zod y `pg` en el servidor; React 18, Vite, Tailwind CSS y TanStack Query en la web; Vitest y Playwright para pruebas; Docker Compose y Caddy para el despliegue; GitHub Actions para la integración continua.
+
+## Despliegue
+
+La aplicación publicada corre en una instancia **AWS EC2** con Docker Compose: los 6 servicios y el gateway quedan en una red interna, y solo **Caddy** expone los puertos 80 y 443, con HTTPS automático (Let's Encrypt). El sitio usa la rama `production` de los proyectos Neon; el desarrollo local usa ramas `dev`.
+
+**Despliegue continuo:** cada `push` a `main` pasa por la integración continua de GitHub Actions (gitleaks, integridad de los scripts, lint, tipos, pruebas de integración contra una réplica de las 6 bases, Playwright y construcción de las imágenes). Si todo pasa, el servidor se actualiza solo por SSH. El detalle está en la [guía de despliegue](plataforma/docs/despliegue.md).
 
 ## Ejecutar la aplicación
 
