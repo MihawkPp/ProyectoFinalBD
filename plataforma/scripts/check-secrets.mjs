@@ -14,7 +14,8 @@ if (gl.status === 0) {
 console.warn(
   'gitleaks no está instalado: se usa la verificación básica (instálelo para la verificación completa).',
 );
-const allow = [/^db\/README_NEON\.md$/, /^db\/00_roles_neon\.sql$/, /\.env\.example$/];
+// .gitleaks.toml contiene, en su lista de permitidos, el ejemplo de contraseña del PDF de instalación.
+const allow = [/^db\/README_NEON\.md$/, /^db\/00_roles_neon\.sql$/, /\.env\.example$/, /^\.gitleaks\.toml$/];
 const rules = [
   { id: 'neon', re: /npg_[A-Za-z0-9]{8,}/ },
   { id: 'postgres-url', re: /postgres(?:ql)?:\/\/[A-Za-z0-9_.-]+:([^@\s'"<>$]{6,})@[A-Za-z0-9.-]+/ },

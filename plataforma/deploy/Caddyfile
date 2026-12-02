@@ -1,8 +1,16 @@
 # Caddy: sirve la web compilada y enruta /api al gateway (único punto de entrada).
 # SITE_ADDRESS = tu dominio (p. ej. app.midominio.com) → HTTPS automático con Let's Encrypt.
 # Sin SITE_ADDRESS escucha en :80 (solo para pruebas locales con docker compose).
+# En Cloud Run: SITE_ADDRESS=:8080 (Google pone el HTTPS), GATEWAY_UPSTREAM=https://gateway-….run.app
+# y EDGE_SECRET (el gateway solo acepta peticiones que traigan ese secreto).
 {
 	admin off
+	servers {
+		# IP real del cliente: se lee X-Forwarded-For de derecha a izquierda saltando solo proxies de
+		# confianza (redes privadas y el balanceador de Cloud Run). Si el cliente llega directo, es su IP.
+		trusted_proxies static private_ranges 169.254.0.0/16
+		trusted_proxies_strict
+	}
 }
 
 {$SITE_ADDRESS::80} {
@@ -11,7 +19,11 @@
 	# API: el gateway aplica JWT, roles, rate-limit, CORS y auditoría.
 	handle /api/* {
 		reverse_proxy {$GATEWAY_UPSTREAM:gateway:8080} {
+			# Host del upstream (Cloud Run enruta por nombre) y una sola IP de cliente, ya resuelta.
+			header_up Host {upstream_hostport}
+			header_up X-Forwarded-For {client_ip}
 			header_up X-Forwarded-Proto {scheme}
+			header_up X-Edge-Secret "{$EDGE_SECRET}"
 		}
 	}
 

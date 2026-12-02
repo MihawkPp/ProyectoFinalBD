@@ -1,4 +1,4 @@
-import { OutboxRepository, buildServer, createPool, type DbPool } from '@empresa/shared';
+import { OutboxRepository, buildServer, createPool, requireServiceToken, type DbPool } from '@empresa/shared';
 import type { Config } from './config';
 import { CatalogoClient, type CatalogoPort } from './clients/catalogo.client';
 import { IdentidadClient, type IdentidadPort } from './clients/identidad.client';
@@ -69,6 +69,14 @@ export async function buildApp(config: Config, deps: AppDeps = {}) {
   const devoluciones = new DevolucionesService(pool, devolucionesRepo, pedidosRepo, catalogo, saga);
 
   await ventasRoutes(app, { pedidos, devoluciones, config });
+
+  // Reintento bajo demanda (Cloud Scheduler en Cloud Run, donde no hay CPU entre peticiones para el
+  // temporizador de abajo; ahí OUTBOX_INTERVAL_SECONDS=0). Es seguro repetirlo: inventarios es idempotente.
+  app.post(
+    '/internal/outbox/procesar',
+    { onRequest: requireServiceToken(config.INTERNAL_SERVICE_TOKEN), schema: { hide: true } },
+    async () => ({ completadas: await saga.procesarPendientes() }),
+  );
 
   // Reintento en segundo plano de despachos y aprobaciones pendientes de confirmar con inventarios.
   let timer: NodeJS.Timeout | undefined;

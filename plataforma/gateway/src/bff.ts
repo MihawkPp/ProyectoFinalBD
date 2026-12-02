@@ -9,6 +9,7 @@ import {
   AppError,
   InternalClient,
   bearer,
+  cabecerasCloudRun,
   forbidden,
   puede,
   unauthorized,
@@ -42,7 +43,11 @@ async function getComoUsuario<T>(
   let res: Response;
   try {
     res = await f(base.replace(/\/$/, '') + path, {
-      headers: { authorization: req.headers.authorization ?? '', 'x-request-id': req.id },
+      headers: {
+        ...(await cabecerasCloudRun(base)),
+        authorization: req.headers.authorization ?? '',
+        'x-request-id': req.id,
+      },
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {

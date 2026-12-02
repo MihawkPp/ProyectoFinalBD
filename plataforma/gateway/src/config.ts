@@ -16,6 +16,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env) {
       REPORTES_URL: z.string().url().default('http://localhost:4006'),
       UPSTREAM_TIMEOUT_MS: z.coerce.number().int().default(5_000),
       REPORTES_TIMEOUT_MS: z.coerce.number().int().default(20_000),
+      // Solo en Cloud Run: secreto compartido con Caddy (web) para aceptar únicamente su tráfico.
+      EDGE_SECRET: z.string().min(24, 'mínimo 24 caracteres').optional(),
     },
     source,
   );

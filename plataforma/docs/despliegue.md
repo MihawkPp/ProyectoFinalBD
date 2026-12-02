@@ -1,22 +1,45 @@
-# Despliegue en Oracle Cloud (Always Free) con Docker Compose y Caddy
+# Despliegue en Google Cloud Run
 
-Resultado: una máquina virtual gratuita de Oracle Cloud con 8 contenedores (6 servicios, gateway y Caddy). Caddy es lo único expuesto a internet: sirve la web, obtiene el certificado HTTPS automáticamente y reenvía `/api` al gateway. Las bases siguen en Neon (rama `produccion`).
+Resultado: los 8 contenedores corren en Cloud Run, cada uno como un servicio que se enciende con las peticiones y se apaga cuando nadie lo usa. Las bases siguen en Neon (rama `produccion`). Con el tráfico de una aplicación académica, el uso cabe en el nivel gratuito de Google Cloud.
 
-Después de la primera instalación, **cada push a `main` se despliega solo**: GitHub Actions corre todas las verificaciones y, si pasan, entra por SSH al servidor y ejecuta `deploy/desplegar.sh`.
+**Cada push a `main` se despliega solo**: GitHub Actions corre todas las verificaciones y, si pasan, construye las imágenes, las sube a Artifact Registry y actualiza Cloud Run.
 
 ```
-Internet ──443──▶ Caddy (web + TLS) ──▶ gateway:8080 ──▶ catalogo:4001 … reportes:4006 ──TLS──▶ Neon (6 proyectos, rama produccion)
+Navegador ─HTTPS─▶ web (Caddy, pública) ─X-Edge-Secret─▶ gateway (pública, solo acepta a Caddy)
+                                                          │ token IAM de Google
+                                                          ▼
+                         catalogo · identidad · inventarios · compras · ventas · reportes (privados)
+                                                          │ TLS
+                                                          ▼
+                                             Neon (6 proyectos, rama produccion)
 
-git push main ──▶ CI: gitleaks · calidad · Playwright · imágenes ──▶ SSH ──▶ deploy/desplegar.sh ──▶ docker compose up -d
+git push main ─▶ CI: gitleaks · calidad · Playwright · imágenes ─▶ Workload Identity ─▶ deploy/cloudrun/desplegar.sh
 ```
 
-Nada de la aplicación depende de Oracle: los mismos pasos sirven para cualquier servidor Ubuntu con Docker (cambian §1 y §2).
+¿Prefieres un servidor propio? La alternativa con una máquina virtual está en [despliegue-vm.md](despliegue-vm.md).
+
+## Cómo queda protegido
+
+| Capa            | Qué hace                                                                                                                                                                                                                               |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTPS           | Lo pone Google en la URL `https://web-….run.app` (o tu dominio). Caddy ya no pide certificados                                                                                                                                         |
+| web (Caddy)     | Única entrada para el navegador. Sirve la web y reenvía `/api` al gateway con `X-Edge-Secret` y una sola IP de cliente ya resuelta                                                                                                     |
+| gateway         | Tiene URL pública, pero con `EDGE_SECRET` responde 404 a todo lo que no venga de Caddy. Así nadie salta la auditoría ni el rate-limit, ni falsifica la IP que usa el bloqueo de login                                                  |
+| Seis servicios  | **Privados**: Cloud Run rechaza cualquier petición sin un token de identidad de Google. Se llaman entre sí con `X-Serverless-Authorization` (ver `packages/shared/src/cloud-run.ts`) y además siguen exigiendo JWT y `x-service-token` |
+| Secretos        | En Secret Manager. Cloud Run los inyecta como variables de entorno; no pasan por GitHub ni por los logs                                                                                                                                |
+| GitHub → Google | Sin llaves guardadas: Workload Identity Federation. Solo la rama `main` de este repositorio puede desplegar                                                                                                                            |
+
+## Diferencias con correr en un servidor
+
+- **Arranque en frío.** Tras unos 15 minutos sin uso, los contenedores se apagan. La primera carga después de eso despierta varios servicios y las bases de Neon, y puede tardar **5–15 segundos**; luego va normal. Antes de una demostración, abre la página un par de minutos antes.
+- **Reintentos de sagas.** En Cloud Run no hay CPU entre peticiones para el temporizador interno (`OUTBOX_INTERVAL_SECONDS=0`). Lo reemplaza Cloud Scheduler, que llama cada 30 minutos a `/internal/outbox/procesar` de compras y ventas (§5). El botón "Reintentar" de la interfaz sigue funcionando.
+- **Estado en memoria.** identidad corre con una sola instancia para que el bloqueo por intentos fallidos sea consistente; se reinicia cuando el servicio se apaga.
 
 ## 0. Antes de empezar (obligatorio)
 
-Todo esto se hace en la rama **`produccion`** de cada proyecto Neon, que es la que usará el servidor. Tu equipo sigue trabajando contra `dev` con su propio `.env`.
+Todo esto se hace en la rama **`produccion`** de cada proyecto Neon, que es la que usará el despliegue. Tu equipo sigue trabajando contra `dev` con su propio `.env`.
 
-1. **Tablas de la aplicación.** En el SQL Editor de Neon, rama `produccion`, rol `neondb_owner`, pega y ejecuta el script de cada proyecto (solo crean tablas `app_*`, se pueden repetir sin problema):
+1. **Tablas de la aplicación.** En el SQL Editor de Neon, rama `produccion`, rol `neondb_owner`, pega y ejecuta el script de cada proyecto (solo crean tablas `app_*` y se pueden repetir sin problema):
 
    | Proyecto              | Script                                        |
    | --------------------- | --------------------------------------------- |
@@ -28,195 +51,100 @@ Todo esto se hace en la rama **`produccion`** de cada proyecto Neon, que es la q
    Sin estas tablas el login falla (no hay dónde guardar el refresh token) y las sagas no funcionan.
 
 2. **Logins de demostración apagados.** Hay dos tipos y ambos tienen contraseñas públicas:
-   - Los logins de base de datos `u_*` de `00_roles_neon.sql`: apágalos con `psql "<cadena directa de neondb_owner>" -v estado=OFF -f db/09_demo_logins_toggle.sql` en cada proyecto (desde el servidor, ver §4, o desde tu equipo).
-   - Los usuarios de la aplicación sembrados (`user_1` … `user_21`): después del primer arranque (§6), crea tu usuario administrador real en _Administración → Usuarios_, entra con él e **inactiva** los de demostración. Su contraseña está en el repositorio público.
-3. **Roles de mínimo privilegio (recomendado).** Ejecuta `db/09_service_roles_neon.sql` con `psql` en cada proyecto (ver [instalación §10](instalacion.md#10-antes-de-publicar)) y usa `svc_<servicio>` en las `DATABASE_URL_*` del servidor en lugar de `neondb_owner`.
+   - Los logins de base de datos `u_*` de `00_roles_neon.sql`: apágalos con `psql "<cadena directa de neondb_owner>" -v estado=OFF -f db/09_demo_logins_toggle.sql` en cada proyecto (Cloud Shell trae `psql`).
+   - Los usuarios de la aplicación (`user_1` … `user_21`): después del primer despliegue (§5), crea tu administrador real en _Administración → Usuarios_, entra con él e **inactiva** los de demostración. Su contraseña está en el repositorio público.
+
+3. **Roles de mínimo privilegio (recomendado).** Ejecuta `db/09_service_roles_neon.sql` con `psql` en cada proyecto (ver [instalación §10](instalacion.md#10-antes-de-publicar)) y usa cadenas con `svc_<servicio>` en el paso §2 en lugar de `neondb_owner`.
+
 4. **Las pruebas con escrituras** (bloques B/C/D de `08`, Playwright con `E2E_ESCRITURAS=1`) **nunca** se ejecutan contra `produccion`.
 
-## 1. Crear la máquina virtual
+## 1. Crear el proyecto de Google Cloud
 
-En la consola de Oracle Cloud: **☰ → Compute → Instances → Create instance**.
+1. Entra a [console.cloud.google.com](https://console.cloud.google.com) con tu cuenta de Google.
+2. Arriba, en el selector de proyectos → **Proyecto nuevo** → nombre `plataforma-bd` (o el que quieras) → **Crear**. Anota el **ID del proyecto** que aparece debajo del nombre.
+3. **Facturación**: ☰ → **Facturación** → vincula una cuenta de facturación al proyecto (pide tarjeta; Google no cobra mientras el uso quede en el nivel gratuito).
+4. **Alerta de costo**: ☰ → **Facturación → Presupuestos y alertas → Crear presupuesto** → monto **1 USD** → alertas al 50 %, 90 % y 100 %. Así te avisa por correo antes de cualquier cobro real.
 
-| Opción      | Valor                                                                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name        | `plataforma`                                                                                                                                    |
-| Image       | **Canonical Ubuntu 24.04** (al elegir la forma Ampere se usa la variante `aarch64`)                                                             |
-| Shape       | **Ampere → `VM.Standard.A1.Flex`**, 2 OCPU y 12 GB (el nivel gratuito permite hasta 4 OCPU y 24 GB en total). Debe decir _Always Free-eligible_ |
-| Networking  | Crear una VCN nueva con **subred pública** y marcar **Assign a public IPv4 address**                                                            |
-| SSH keys    | **Generate a key pair for me** → descarga la llave privada y guárdala fuera del repositorio (p. ej. `C:\Users\<tú>\.ssh\oracle-plataforma.key`) |
-| Boot volume | El tamaño por defecto (~47 GB) basta; el nivel gratuito incluye hasta 200 GB                                                                    |
+Costo esperado: Cloud Run, Cloud Scheduler (2 de las 3 tareas gratuitas) y Artifact Registry (se conservan solo 3 versiones por imagen) quedan en el nivel gratuito con poco tráfico. Secret Manager cobra unos centavos al mes por los 9 secretos (incluye 6 gratis). Revisa las condiciones vigentes del nivel gratuito en la documentación de Google Cloud.
 
-- **"Out of capacity"**: es frecuente con Ampere. Prueba otro _availability domain_, una forma más pequeña (1 OCPU, 6 GB también alcanza) o vuelve a intentar más tarde.
-- **Región**: la región de inicio de la cuenta no se puede cambiar. Las bases de Neon están en `us-east-1` (Virginia); si tu región está lejos, cada página tardará algo más porque cada petición consulta Neon varias veces. `US East (Ashburn)` es la más cercana.
-- **IP fija (recomendado)**: la IP pública por defecto cambia si la instancia se recrea. En **Networking → IP management → Reserved public IPs** reserva una y asígnala a la instancia (_Instance → Attached VNICs → IPv4 Addresses → Edit_). Es gratuita mientras esté asignada.
-- **Instancias inactivas**: Oracle puede reclamar instancias Always Free con uso muy bajo durante días. Si te pasa, pasar la cuenta a _Pay As You Go_ lo evita y sigue sin costo dentro de los límites gratuitos (revisa las condiciones vigentes en la documentación de Oracle).
+## 2. Preparar el proyecto (una sola vez, en Cloud Shell)
 
-## 2. Abrir los puertos 80 y 443
-
-En Oracle hay **dos** cortafuegos y hay que abrir ambos.
-
-**a) Lista de seguridad de la subred.** _Instance → Subnet → Security Lists → Default Security List → Add Ingress Rules_:
-
-| Source CIDR | Protocolo | Puerto destino |
-| ----------- | --------- | -------------- |
-| `0.0.0.0/0` | TCP       | `80`           |
-| `0.0.0.0/0` | TCP       | `443`          |
-
-La regla del puerto 22 ya viene creada. Debe quedar abierta a `0.0.0.0/0` porque GitHub Actions entra desde IPs que cambian; el acceso es solo con llave (la imagen de Ubuntu de Oracle no acepta contraseñas) y la llave del CI solo puede ejecutar el despliegue (§7).
-
-**b) iptables dentro de Ubuntu.** La imagen de Oracle trae reglas que bloquean todo menos el 22. Se abre en §4.
-
-## 3. Dominio
-
-Caddy necesita un nombre de dominio para pedir el certificado HTTPS.
-
-- **Con dominio propio**: crea un registro `A` (p. ej. `app.midominio.com`) apuntando a la IP pública.
-- **Gratis con DuckDNS**: entra a [duckdns.org](https://www.duckdns.org), crea un subdominio (p. ej. `plataforma-bd.duckdns.org`) y escribe la IP pública de la instancia en _current ip_.
-
-Comprueba desde tu equipo que el nombre ya resuelve a la IP: `nslookup plataforma-bd.duckdns.org`.
-
-## 4. Preparar el servidor
-
-Desde PowerShell en tu equipo (Windows trae `ssh`):
-
-```powershell
-icacls "$env:USERPROFILE\.ssh\oracle-plataforma.key" /inheritance:r /grant:r "$($env:USERNAME):R"
-ssh -i "$env:USERPROFILE\.ssh\oracle-plataforma.key" ubuntu@<ip-publica>
-```
-
-Ya dentro del servidor:
+Abre **Cloud Shell** (el ícono `>_` arriba a la derecha de la consola). Ya trae `gcloud` con tu sesión, `git` y `psql`. Ahí:
 
 ```bash
-# Sistema al día y actualizaciones de seguridad automáticas
-sudo apt-get update && sudo apt-get -y upgrade
-sudo apt-get install -y unattended-upgrades git postgresql-client
-sudo dpkg-reconfigure -plow unattended-upgrades
-
-# Docker
-curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker ubuntu
-
-# Abrir 80 y 443 en iptables (la imagen de Oracle solo permite el 22) y conservarlo tras reiniciar
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-sudo netfilter-persistent save
-
-exit   # sal y vuelve a entrar para que el grupo docker tenga efecto
+gcloud config set project <ID-del-proyecto>
+git clone https://github.com/MihawkPp/ProyectoFinalBD.git
+bash ProyectoFinalBD/plataforma/deploy/cloudrun/preparar.sh
 ```
 
-## 5. Clonar el repositorio y crear el `.env` del servidor
+El script (`deploy/cloudrun/preparar.sh`) es idempotente y hace todo lo de Google Cloud:
 
-```bash
-git clone https://github.com/MihawkPp/ProyectoFinalBD.git ~/ProyectoFinalBD
-cd ~/ProyectoFinalBD/plataforma
-cp .env.example .env && chmod 600 .env
-openssl rand -base64 48   # ejecútalo dos veces: un valor para JWT_SECRET y otro para INTERNAL_SERVICE_TOKEN
-nano .env
-```
+- Comprueba la facturación y activa las APIs (Cloud Run, Artifact Registry, Secret Manager, IAM, Cloud Scheduler).
+- Crea el registro de imágenes `plataforma` en `us-east4` (Virginia, junto a Neon) con limpieza automática.
+- Crea dos cuentas de servicio: `plataforma-run` (la usan los contenedores) y `plataforma-deploy` (la usa GitHub).
+- **Te pide las 6 cadenas de Neon** de la rama `produccion` (pooled, con `sslmode=require`, sin `&channel_binding=require`). Se escriben a ciegas: no se ven en pantalla ni quedan en el historial. Se copian de Neon → proyecto → **Connect** → rama `produccion`.
+- Genera `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` y `EDGE_SECRET` aleatorios (nadie necesita verlos).
+- Configura Workload Identity Federation para que solo la rama `main` de `MihawkPp/ProyectoFinalBD` pueda desplegar.
 
-Este `.env` vive **solo en el servidor**: no está en el repositorio, el despliegue automático no lo toca y nunca se copia a una imagen. Valores:
+Al final imprime cinco valores. Si más adelante necesitas cambiar una cadena de Neon, vuelve a ejecutarlo con `REEMPLAZAR=1 bash …/preparar.sh`.
 
-| Variable                               | Valor                                                                                                                                                                                                                           |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL_*` (6)                   | Cadenas **pooled** de la rama **`produccion`** de cada proyecto, con `sslmode=require` y sin `&channel_binding=require`. Rol `svc_<servicio>` si los creaste (§0.3). En producción el servicio no arranca sin `sslmode=require` |
-| `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` | Los dos valores de `openssl rand`, distintos entre sí y distintos a los de tu equipo                                                                                                                                            |
-| `CORS_ORIGIN`, `ALLOWED_ORIGINS`       | `https://plataforma-bd.duckdns.org` (tu dominio exacto, con `https://`)                                                                                                                                                         |
-| `COOKIE_SECURE`                        | `true`                                                                                                                                                                                                                          |
-| `SITE_ADDRESS`                         | `plataforma-bd.duckdns.org` (sin `https://`; Caddy pide el certificado para este nombre)                                                                                                                                        |
-| `REPORT_CUTOFF_DATE`                   | `2026-10-31`                                                                                                                                                                                                                    |
-| `APP_TIMEZONE`                         | `America/Bogota`                                                                                                                                                                                                                |
-| `VITE_DEMO_MODE`                       | `false`                                                                                                                                                                                                                         |
+## 3. Variables en GitHub
 
-Las cadenas se copian de Neon → proyecto → **Connect** → rama `produccion` → _Pooled connection_. Escríbelas directamente en el `nano` del servidor; no las pegues en chats ni issues.
+En el repositorio: **Settings → Secrets and variables → Actions → pestaña _Variables_ → New repository variable**. Crea las cinco que imprimió el script (no son secretos: no dan acceso por sí solas):
 
-## 6. Primer arranque
+| Variable             | Ejemplo                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| `GCP_PROJECT_ID`     | `plataforma-bd`                                                                        |
+| `GCP_PROJECT_NUMBER` | `123456789012`                                                                         |
+| `GCP_REGION`         | `us-east4`                                                                             |
+| `GCP_WIF_PROVIDER`   | `projects/123456789012/locations/global/workloadIdentityPools/github/providers/github` |
+| `GCP_DEPLOY_SA`      | `plataforma-deploy@plataforma-bd.iam.gserviceaccount.com`                              |
 
-```bash
-cd ~/ProyectoFinalBD/plataforma
-./deploy/desplegar.sh
-```
+Opcional: `PUBLIC_ORIGIN` = `https://app.midominio.com` si mapeas un dominio propio a la web (§7).
 
-El script actualiza el código, construye las 8 imágenes en el servidor (la primera vez tarda varios minutos), levanta los contenedores y espera a que todos queden sanos. Luego:
+Mientras `GCP_PROJECT_ID` no exista, el trabajo de despliegue se omite y el CI sigue en verde.
 
-```bash
-docker compose ps                                       # todos "healthy"; web "running"
-curl -s https://plataforma-bd.duckdns.org/api/estado     # los seis servicios en "lista"
-```
+## 4. Primer despliegue
 
-Abre `https://plataforma-bd.duckdns.org` en el navegador: debe cargar con candado. La primera petición puede tardar unos segundos si Neon estaba suspendido. Si el certificado falla, revisa §2 y §3 y mira `docker compose logs web`.
+Haz un push a `main` (o, en la pestaña **Actions**, vuelve a ejecutar el último run). El trabajo **Desplegar en Cloud Run** (`deploy/cloudrun/desplegar.sh`):
 
-Ahora termina §0.2: crea tu administrador real e inactiva `user_1` … `user_21`.
+1. Construye las 8 imágenes y las sube a Artifact Registry con la etiqueta del commit.
+2. Despliega los seis servicios como **privados**, luego el gateway y la web como públicos.
+3. Espera a que `https://web-<número>.us-east4.run.app/api/estado` muestre los seis servicios en `"lista"` (hasta ~3 minutos la primera vez).
 
-## 7. Despliegue automático desde GitHub
+La URL de la aplicación sale al final del log del trabajo y en la consola: ☰ → **Cloud Run** → servicio `web`.
 
-El trabajo **Desplegar en Oracle Cloud** de `.github/workflows/ci.yml` corre solo en push a `main` y solo si pasaron gitleaks, calidad, Playwright e imágenes. Mientras falten los secretos, se omite con un aviso.
+## 5. Después del primer despliegue
 
-**a) Llave exclusiva para el CI.** En PowerShell, en tu equipo:
+1. **Reintentos de sagas**: en Cloud Shell, `bash ProyectoFinalBD/plataforma/deploy/cloudrun/preparar.sh programador`. Crea dos tareas de Cloud Scheduler (`outbox-compras`, `outbox-ventas`) que corren cada 30 minutos con un token de identidad de la cuenta `plataforma-run`. El token interno queda guardado en la configuración de esas tareas, visible solo para los dueños del proyecto.
+2. **Termina §0.2**: crea tu administrador real e inactiva `user_1` … `user_21`.
+3. Abre la URL de `web` y comprueba que inicias sesión, que el tablero carga y que un despacho de prueba descuenta inventario.
 
-```powershell
-ssh-keygen -t ed25519 -N '""' -C "github-despliegue" -f "$env:USERPROFILE\.ssh\github-despliegue"
-Get-Content "$env:USERPROFILE\.ssh\github-despliegue.pub"
-```
+## 6. Operación
 
-**b) Autorizarla en el servidor solo para desplegar.** En el servidor, agrega una línea al final de `~/.ssh/authorized_keys` (con `nano ~/.ssh/authorized_keys`), pegando la llave pública después del prefijo:
+| Tarea                               | Cómo                                                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Publicar un cambio                  | Push a `main`                                                                                                                        |
+| Cambio de base de datos (`db/09_*`) | Ejecútalo **antes** del push, primero en `dev` y luego en `produccion`. El despliegue no ejecuta SQL                                 |
+| Cambiar una cadena de Neon          | `REEMPLAZAR=1 bash …/preparar.sh` y luego vuelve a ejecutar el último despliegue en _Actions_ (Cloud Run lee `:latest` al desplegar) |
+| Ver logs                            | Consola → **Cloud Run** → servicio → **Registros** (JSON, sin cadenas de conexión)                                                   |
+| Estado                              | `curl -s https://web-<número>.us-east4.run.app/api/estado`                                                                           |
+| Volver a una versión anterior       | Consola → Cloud Run → servicio → **Revisiones** → enviar el tráfico a la anterior; o `git revert` y push                             |
+| Pausar todo                         | No hace falta: sin tráfico no hay instancias ni cobro de CPU                                                                         |
+| Copias de seguridad                 | Neon: historial y ramas (punto en el tiempo). Cloud Run no guarda datos de negocio                                                   |
 
-```
-command="/home/ubuntu/ProyectoFinalBD/plataforma/deploy/desplegar.sh",restrict ssh-ed25519 AAAA…(tu llave pública)… github-despliegue
-```
+## 7. Dominio propio (opcional)
 
-`command=` hace que esa llave **solo** pueda ejecutar el script de despliegue (sin consola, sin túneles), aunque alguien la robara. Tu llave personal de Oracle (la primera línea del archivo) sigue funcionando normal. No borres esa primera línea.
+Con la URL `https://web-….run.app` basta. Si tienes un dominio: consola → **Cloud Run → Administrar dominios personalizados** → asigna el dominio al servicio `web` y crea en tu proveedor los registros DNS que indique. Luego crea la variable `PUBLIC_ORIGIN` en GitHub (§3) y vuelve a desplegar, para que CORS y las cookies acepten ese origen.
 
-**c) Huella del servidor.** En el servidor, cambiando el nombre por tu dominio o IP (el mismo valor que pondrás en `DEPLOY_HOST`):
-
-```bash
-echo "plataforma-bd.duckdns.org $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
-```
-
-**d) Secretos en GitHub.** En el repositorio: **Settings → Secrets and variables → Actions → New repository secret**:
-
-| Secreto              | Valor                                                                                                                             |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `DEPLOY_HOST`        | `plataforma-bd.duckdns.org` (o la IP pública)                                                                                     |
-| `DEPLOY_SSH_KEY`     | El contenido completo de `github-despliegue` (la llave **privada**, sin `.pub`), incluidas las líneas `-----BEGIN…` y `-----END…` |
-| `DEPLOY_KNOWN_HOSTS` | La línea que imprimió el paso c                                                                                                   |
-
-Luego borra la llave privada de tu equipo si quieres (`github-despliegue`): ya solo la necesita GitHub. Si la pierdes, generas otra y repites a–d.
-
-**e) Probar.** Haz cualquier cambio, commit y push a `main`. En la pestaña **Actions** verás los cinco trabajos; el último muestra la salida de `desplegar.sh`. Si el despliegue falla (un servicio no arranca), el trabajo queda en rojo con los últimos logs, y el resto de contenedores sigue con lo que ya corría.
-
-## 8. Operación
-
-| Tarea                                    | Cómo                                                                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Publicar un cambio                       | Push a `main` (automático, §7). A mano en el servidor: `~/ProyectoFinalBD/plataforma/deploy/desplegar.sh`            |
-| Cambio de base de datos (`db/09_*`)      | Ejecútalo **antes** del push, primero en `dev` y luego en `produccion`. El despliegue no ejecuta SQL                 |
-| Cambiar el `.env` del servidor           | `nano .env` y luego `docker compose up -d --force-recreate` (los contenedores no releen `.env` solos)                |
-| Ver logs (JSON, sin cadenas de conexión) | `docker compose logs -f --tail=100 gateway`                                                                          |
-| Estado                                   | `docker compose ps` y `curl -s https://<dominio>/api/estado`                                                         |
-| Uso de memoria                           | `docker stats --no-stream`                                                                                           |
-| Volver a una versión anterior            | Haz `git revert` del commit problemático y push: se despliega la versión corregida                                   |
-| Copias de seguridad                      | Neon: historial y ramas (punto en el tiempo). El servidor no guarda datos de negocio, solo los certificados de Caddy |
-
-Monitoreo sugerido: un chequeo externo gratuito (UptimeRobot) a `https://<dominio>/api/estado` cada 5 minutos; además evita que la instancia parezca inactiva.
-
-## 9. Construir detrás de un proxy corporativo
-
-Si la red inspecciona TLS y `pnpm install` falla con `SELF_SIGNED_CERT_IN_CHAIN`, pasa el certificado como **secreto de build** (no queda en la imagen):
-
-```bash
-docker build --secret id=ca,src=/ruta/ca-corporativa.crt --build-arg APP=services/catalogo --build-arg PORT=4001 -t plataforma/catalogo .
-```
-
-## 10. Lista de verificación final
+## 8. Lista de verificación final
 
 - [ ] Tablas `app_*` creadas en `produccion` de identidad, inventarios, compras y ventas.
 - [ ] Logins `u_*` apagados y usuarios `user_1` … `user_21` inactivos; existe un administrador real.
-- [ ] `DATABASE_URL_*` del servidor apuntan a `produccion`, con `sslmode=require` (y `svc_<servicio>` si se crearon).
-- [ ] `COOKIE_SECURE=true`, `VITE_DEMO_MODE=false`, `CORS_ORIGIN`/`ALLOWED_ORIGINS` con el dominio exacto.
-- [ ] Lista de seguridad e iptables: solo 22, 80 y 443.
-- [ ] `https://` carga con candado; `http://` redirige.
-- [ ] `/docs` de los servicios no es accesible (no se publican; además `NODE_ENV=production` los apaga).
-- [ ] `docker compose ps` todo sano; `/api/estado` todo `"lista"`.
-- [ ] El `.env` del servidor tiene permisos `600` y no está en el repositorio.
-- [ ] Secretos `DEPLOY_*` creados; la llave del CI tiene `command=` y `restrict` en `authorized_keys`.
-- [ ] Un push de prueba a `main` terminó con el trabajo _Desplegar en Oracle Cloud_ en verde.
+- [ ] Presupuesto con alertas creado en Facturación.
+- [ ] Cadenas de Neon en Secret Manager apuntan a `produccion`, con `sslmode=require` (y `svc_<servicio>` si se crearon).
+- [ ] Los seis servicios de datos aparecen en Cloud Run con **Autenticación requerida**; solo `web` y `gateway` permiten acceso público.
+- [ ] `https://gateway-<número>.us-east4.run.app/api/estado` llamado directamente responde 404 (solo acepta a Caddy).
+- [ ] `/api/estado` desde la web muestra todo `"lista"`.
+- [ ] Tareas `outbox-compras` y `outbox-ventas` en Cloud Scheduler.
+- [ ] El último push a `main` terminó con _Desplegar en Cloud Run_ en verde.

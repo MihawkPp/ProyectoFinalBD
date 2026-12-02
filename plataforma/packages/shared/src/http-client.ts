@@ -1,5 +1,7 @@
 // Cliente HTTP interno entre servicios: timeout, x-service-token y x-request-id propagado.
+// En Cloud Run agrega además el token de identidad de Google del servicio destino (ver cloud-run.ts).
 import { AppError, serviceUnavailable } from './errors';
+import { cabecerasCloudRun } from './cloud-run';
 
 export interface InternalClientOptions {
   baseUrl: string;
@@ -20,9 +22,11 @@ export class InternalClient {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), ctx.timeoutMs ?? this.opts.timeoutMs ?? 5_000);
     try {
+      const iam = await cabecerasCloudRun(this.opts.baseUrl);
       const res = await fetch(this.opts.baseUrl.replace(/\/$/, '') + path, {
         method,
         headers: {
+          ...iam,
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           'x-service-token': this.opts.serviceToken,
           ...(ctx.requestId ? { 'x-request-id': ctx.requestId } : {}),

@@ -169,35 +169,34 @@ jobs:
           for i in catalogo identidad inventarios compras ventas reportes gateway; do
             test "$(docker run --rm --entrypoint id plataforma/$i -un)" = node
           done
+      - name: Configuración de Caddy válida (local y Cloud Run)
+        run: |
+          docker run --rm plataforma/web caddy validate --config /etc/caddy/Caddyfile
+          docker run --rm -e SITE_ADDRESS=:8080 -e GATEWAY_UPSTREAM=https://gateway.example.run.app             -e EDGE_SECRET=validacion-validacion-validacion plataforma/web caddy validate --config /etc/caddy/Caddyfile
 
   desplegar:
-    name: Desplegar en Oracle Cloud
+    name: Desplegar en Cloud Run
     runs-on: ubuntu-latest
-    # Solo después de que pasen calidad (incluye Playwright) e imágenes, y solo en push a main.
+    # Solo después de que pasen calidad (incluye Playwright) e imágenes, solo en push a main y solo si el
+    # proyecto de Google Cloud está configurado (variables GCP_* de plataforma/docs/despliegue.md).
     needs: [calidad, imagenes]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GCP_PROJECT_ID != ''
     # Un despliegue a la vez; uno nuevo espera a que termine el anterior.
     concurrency: { group: despliegue-produccion, cancel-in-progress: false }
-    defaults:
-      run:
-        working-directory: .
+    permissions:
+      contents: read
+      id-token: write # token OIDC para Workload Identity Federation (sin llaves de Google en GitHub)
     env:
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
     steps:
-      - name: Servidor sin configurar
-        if: env.DEPLOY_HOST == ''
-        run: echo "::notice::Falta el secreto DEPLOY_HOST; no se despliega (ver plataforma/docs/despliegue.md §7)."
-      - name: Desplegar por SSH
-        if: env.DEPLOY_HOST != ''
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        # La llave solo puede ejecutar deploy/desplegar.sh (comando forzado en authorized_keys del servidor).
-        # known_hosts fijo: no se acepta una huella nueva sin que la cambies tú en los secretos.
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
-            "ubuntu@$DEPLOY_HOST"
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Construir, subir y desplegar
+        run: bash deploy/cloudrun/desplegar.sh

@@ -5,12 +5,15 @@ import cors from '@fastify/cors';
 import compress from '@fastify/compress';
 import rateLimit from '@fastify/rate-limit';
 import proxy, { type FastifyHttpProxyOptions } from '@fastify/http-proxy';
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   AppError,
+  CABECERA_CLOUD_RUN,
   DOMINIOS,
   InternalClient,
   bearer,
+  cabecerasCloudRun,
   buildServer,
   forbidden,
   tooManyRequests,
@@ -36,6 +39,19 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
     docs: false,
     bodyLimit: 512 * 1024,
   });
+
+  // En Cloud Run el gateway tiene URL pública, pero solo atiende lo que llega a través de Caddy (web),
+  // que agrega X-Edge-Secret. Así nadie se salta la web ni falsifica X-Forwarded-For (rate-limit y
+  // bloqueo de login usan la IP). Sin EDGE_SECRET (local, docker compose) no se exige.
+  if (config.EDGE_SECRET) {
+    const esperado = Buffer.from(config.EDGE_SECRET);
+    app.addHook('onRequest', async (req) => {
+      const v = req.headers['x-edge-secret'];
+      const dado = Buffer.from(typeof v === 'string' ? v : '');
+      if (dado.length !== esperado.length || !timingSafeEqual(dado, esperado))
+        throw new AppError(404, 'No encontrado', 'La ruta no existe.');
+    });
+  }
 
   await app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
@@ -77,7 +93,12 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
     deps.wake ??
     (async () => {
       await Promise.allSettled(
-        DOMINIOS.map((d) => fetch(`${config.upstreams[d]}/ready`, { signal: AbortSignal.timeout(20_000) })),
+        DOMINIOS.map(async (d) =>
+          fetch(`${config.upstreams[d]}/ready`, {
+            headers: await cabecerasCloudRun(config.upstreams[d]),
+            signal: AbortSignal.timeout(20_000),
+          }),
+        ),
       );
     });
 
@@ -103,11 +124,33 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
     );
   };
 
+  // Token de Cloud Run del servicio destino, obtenido en el preHandler (rewriteRequestHeaders es síncrono).
+  const iamPorPeticion = new WeakMap<FastifyRequest, Record<string, string>>();
+  const conIam =
+    (upstream: string, antes: (req: FastifyRequest) => Promise<void>) => async (req: FastifyRequest) => {
+      await antes(req);
+      try {
+        iamPorPeticion.set(req, await cabecerasCloudRun(upstream));
+      } catch (e) {
+        req.log.warn({ err: { message: (e as Error).message } }, 'sin token de Cloud Run');
+        throw new AppError(503, 'Servicio no disponible', 'El servicio no está disponible en este momento.', {
+          type: 'servicio-no-disponible',
+        });
+      }
+    };
+
   const replyOptions: FastifyHttpProxyOptions['replyOptions'] = {
     rewriteRequestHeaders: (req, headers) => {
-      const { 'x-service-token': _drop, ...rest } = headers;
+      // Nunca se reenvían credenciales internas que venga mandando el cliente.
+      const {
+        'x-service-token': _token,
+        'x-edge-secret': _edge,
+        [CABECERA_CLOUD_RUN]: _iam,
+        ...rest
+      } = headers;
       return {
         ...rest,
+        ...iamPorPeticion.get(req as FastifyRequest),
         'x-request-id': req.id,
         'x-forwarded-for': req.ip,
         'x-forwarded-proto': req.protocol,
@@ -151,10 +194,10 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
       bodyTimeout: config.UPSTREAM_TIMEOUT_MS + 10_000,
     },
     replyOptions,
-    preHandler: async (req) => {
+    preHandler: conIam(config.upstreams.identidad, async (req) => {
       if (/(^|\/)internal(\/|$)/i.test(req.url))
         throw new AppError(404, 'No encontrado', 'La ruta no existe.');
-    },
+    }),
   });
 
   for (const dominio of DOMINIOS) {
@@ -164,7 +207,7 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
       rewritePrefix: '/v1',
       undici: { headersTimeout: timeoutFor(dominio), bodyTimeout: timeoutFor(dominio) },
       replyOptions,
-      preHandler: guard(dominio),
+      preHandler: conIam(config.upstreams[dominio], guard(dominio)),
     });
     app.addHook('onResponse', async (req, reply) => {
       if (req.url.startsWith(`/api/${dominio}/`) || req.url === `/api/${dominio}`)
@@ -187,6 +230,7 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
       DOMINIOS.map(async (d) => {
         try {
           const r = await fetch(`${config.upstreams[d]}/ready`, {
+            headers: await cabecerasCloudRun(config.upstreams[d]),
             signal: AbortSignal.timeout(timeoutFor(d)),
           });
           const body = (await r.json().catch(() => ({}))) as { estado?: string };

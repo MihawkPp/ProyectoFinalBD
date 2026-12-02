@@ -80,16 +80,16 @@ cp .env.example .env   # completar cadenas de Neon y secretos (nunca se suben al
 pnpm dev               # servicios + gateway + web en http://localhost:5173
 ```
 
-| Guía                                                   | Para qué                                              |
-| ------------------------------------------------------ | ----------------------------------------------------- |
-| [README técnico](plataforma/README.md)                 | Resumen de la aplicación, estructura y comandos       |
-| [Instalación](plataforma/docs/instalacion.md)          | Instalar desde cero: Neon, scripts, `.env` y arranque |
-| [Despliegue](plataforma/docs/despliegue.md)            | Publicar en Oracle Cloud con Docker Compose y HTTPS   |
-| [Manual de usuario](plataforma/docs/manual-usuario.md) | Uso de cada módulo según el rol                       |
-| [API](plataforma/docs/api.md)                          | Rutas, convenciones y errores                         |
-| [Arquitectura](plataforma/docs/arquitectura.md)        | Sagas, BFF y seguridad por capas                      |
-| [Decisiones](plataforma/docs/decisiones.md)            | Decisiones de diseño tomadas en cada fase             |
-| [Contrato de datos](plataforma/docs/data-contract.md)  | Modelo de datos que usa la aplicación                 |
+| Guía                                                   | Para qué                                               |
+| ------------------------------------------------------ | ------------------------------------------------------ |
+| [README técnico](plataforma/README.md)                 | Resumen de la aplicación, estructura y comandos        |
+| [Instalación](plataforma/docs/instalacion.md)          | Instalar desde cero: Neon, scripts, `.env` y arranque  |
+| [Despliegue](plataforma/docs/despliegue.md)            | Publicar en Google Cloud Run con despliegue automático |
+| [Manual de usuario](plataforma/docs/manual-usuario.md) | Uso de cada módulo según el rol                        |
+| [API](plataforma/docs/api.md)                          | Rutas, convenciones y errores                          |
+| [Arquitectura](plataforma/docs/arquitectura.md)        | Sagas, BFF y seguridad por capas                       |
+| [Decisiones](plataforma/docs/decisiones.md)            | Decisiones de diseño tomadas en cada fase              |
+| [Contrato de datos](plataforma/docs/data-contract.md)  | Modelo de datos que usa la aplicación                  |
 
 > Los scripts evaluados están copiados sin cambios en `plataforma/db/` y su integridad se verifica byte a byte con `db/CHECKSUMS.sha256`. Lo que la aplicación necesita fuera del modelo (tablas `app_*`, roles de servicio) va aparte, en `plataforma/db/09_*`.
 

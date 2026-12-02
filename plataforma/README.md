@@ -63,14 +63,14 @@ E2E_BASE_URL=http://localhost:5173 E2E_PASSWORD=<contraseña demo> pnpm --filter
 docker compose build && docker compose up -d     # 6 servicios + gateway + Caddy; solo Caddy publica 80/443
 ```
 
-Imágenes `node:22-alpine`, usuario sin privilegios, solo lectura y 128 MB por servicio. Guía para Oracle Cloud (Always Free) con HTTPS automático y despliegue en cada push: [docs/despliegue.md](docs/despliegue.md).
+Imágenes `node:22-alpine`, usuario sin privilegios, solo lectura y 128 MB por servicio. Guía para Google Cloud Run (HTTPS incluido, despliegue en cada push); alternativa con máquina virtual en docs/despliegue-vm.md: [docs/despliegue.md](docs/despliegue.md).
 
 ## Documentación
 
 | Documento                                   | Para qué                                              |
 | ------------------------------------------- | ----------------------------------------------------- |
 | [instalacion.md](docs/instalacion.md)       | Instalar desde cero (Neon, scripts, `.env`, arranque) |
-| [despliegue.md](docs/despliegue.md)         | Publicar en Oracle Cloud con Docker Compose y Caddy   |
+| [despliegue.md](docs/despliegue.md)         | Publicar en Google Cloud Run (despliegue automático)  |
 | [manual-usuario.md](docs/manual-usuario.md) | Uso de cada módulo por rol                            |
 | [api.md](docs/api.md)                       | Rutas, convenciones, roles y errores                  |
 | [arquitectura.md](docs/arquitectura.md)     | Vista general, sagas, BFF y seguridad por capas       |
