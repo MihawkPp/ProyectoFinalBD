@@ -27,7 +27,7 @@ jobs:
           sudo mv gitleaks /usr/local/bin/
       - name: Buscar secretos en todo el repositorio
         working-directory: .
-        run: gitleaks git . --no-banner --redact --config plataforma/.gitleaks.toml
+        run: gitleaks git . --no-banner --redact --verbose --config plataforma/.gitleaks.toml
 
   calidad:
     name: Lint, tipos, pruebas y build

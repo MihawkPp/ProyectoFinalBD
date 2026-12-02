@@ -1,0 +1,3 @@
+# Los scripts evaluados se verifican byte a byte (db/CHECKSUMS.sha256) y vienen con
+# finales de línea CRLF: git no debe convertirlos, ni al subir ni al descargar.
+db/*.sql -text
