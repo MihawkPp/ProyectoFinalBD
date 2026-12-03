@@ -77,6 +77,19 @@ La aplicación publicada corre en una instancia **AWS EC2** con Docker Compose: 
 
 **Despliegue continuo:** cada `push` a `main` pasa por la integración continua de GitHub Actions (gitleaks, integridad de los scripts, lint, tipos, pruebas de integración contra una réplica de las 6 bases, Playwright y construcción de las imágenes). Si todo pasa, el servidor se actualiza solo por SSH. El detalle está en la [guía de despliegue](plataforma/docs/despliegue.md).
 
+### Flujo de trabajo con ramas
+
+- **`main`**: lo publicado. Solo recibe cambios por pull request desde `dev`, y cada fusión se despliega sola.
+- **`dev`**: integración. Recibe los pull requests de las ramas de trabajo y ahí se prueba todo junto.
+- **Ramas de trabajo** (`feat/…`, `fix/…`): salen de `dev`, una por cambio, y vuelven a `dev` por pull request con la integración continua en verde.
+
+```bash
+git checkout dev && git pull
+git checkout -b feat/nombre-del-cambio
+# ... cambios, pruebas locales (pnpm check dentro de plataforma/) ...
+git push -u origin feat/nombre-del-cambio   # luego, pull request hacia dev en GitHub
+```
+
 ## Ejecutar la aplicación
 
 Todo se hace dentro de `plataforma/`:
