@@ -161,12 +161,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Construir las 8 imágenes (sin publicarlas)
+      - name: Construir las 9 imágenes (sin publicarlas)
         run: docker compose build
       - name: Tamaño y usuario sin privilegios
         run: |
           docker images 'plataforma/*' --format '{{.Repository}} {{.Size}}'
-          for i in catalogo identidad inventarios compras ventas reportes gateway; do
+          for i in catalogo identidad inventarios compras ventas reportes asistente gateway; do
             test "$(docker run --rm --entrypoint id plataforma/$i -un)" = node
           done
       - name: Configuración de Caddy válida (local y Cloud Run)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Construye las 8 imágenes, las sube a Artifact Registry y las despliega en Cloud Run.
+# Construye las 9 imágenes, las sube a Artifact Registry y las despliega en Cloud Run.
 # Lo ejecuta el CI (trabajo "Desplegar en Cloud Run") ya autenticado con Workload Identity; el proyecto
 # se prepara una vez con deploy/cloudrun/preparar.sh. Se ejecuta desde la carpeta plataforma/.
 #
@@ -20,9 +20,10 @@ url() { printf 'https://%s-%s.%s.run.app' "$1" "$GCP_PROJECT_NUMBER" "$GCP_REGIO
 ORIGEN="${PUBLIC_ORIGIN:-$(url web)}"
 
 declare -A APP=([catalogo]=services/catalogo [identidad]=services/identidad [inventarios]=services/inventarios
-  [compras]=services/compras [ventas]=services/ventas [reportes]=services/reportes [gateway]=gateway)
+  [compras]=services/compras [ventas]=services/ventas [reportes]=services/reportes [asistente]=services/asistente
+  [gateway]=gateway)
 declare -A PUERTO=([catalogo]=4001 [identidad]=4002 [inventarios]=4003 [compras]=4004 [ventas]=4005
-  [reportes]=4006 [gateway]=8080 [web]=8080)
+  [reportes]=4006 [asistente]=4007 [gateway]=8080 [web]=8080)
 SERVICIOS=(catalogo identidad inventarios compras ventas reportes)
 
 # Espera varios procesos en segundo plano y falla si alguno falló.
@@ -48,7 +49,7 @@ for s in "${!APP[@]}" web; do
   pids+=("$!")
 done
 esperar "${pids[@]}"
-echo "   8 imágenes en $REG"
+echo "   9 imágenes en $REG"
 
 URLS="CATALOGO_URL=$(url catalogo),IDENTIDAD_URL=$(url identidad),INVENTARIOS_URL=$(url inventarios)"
 URLS+=",COMPRAS_URL=$(url compras),VENTAS_URL=$(url ventas),REPORTES_URL=$(url reportes)"
@@ -86,8 +87,24 @@ for s in "${SERVICIOS[@]}"; do
 done
 esperar "${pids[@]}"
 
+echo "== Asistente de IA (privado)"
+# Mínimo privilegio: sin INTERNAL_SERVICE_TOKEN ni cadenas de Neon; solo JWT_SECRET y, si existe en Secret Manager,
+# GOOGLE_API_KEY (sin ella el servicio arranca y el chat responde 503). Llama a /v1 con el JWT del usuario.
+ASISTENTE_VARS="NODE_ENV=production,HOST=0.0.0.0,CLOUD_RUN_AUTH=true,TRUST_PROXY=true"
+ASISTENTE_VARS+=",CATALOGO_URL=$(url catalogo),INVENTARIOS_URL=$(url inventarios),COMPRAS_URL=$(url compras)"
+ASISTENTE_VARS+=",VENTAS_URL=$(url ventas),GOOGLE_MODEL=${GOOGLE_MODEL:-gemini-3.5-flash-lite}"
+ASISTENTE_SECRETOS="JWT_SECRET=JWT_SECRET:latest"
+if gcloud secrets describe GOOGLE_API_KEY --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+  ASISTENTE_SECRETOS+=",GOOGLE_API_KEY=GOOGLE_API_KEY:latest"
+else
+  echo "   Aviso: falta el secreto GOOGLE_API_KEY; el asistente quedará desactivado (503)."
+fi
+# Una instancia: los límites de mensajes por usuario viven en memoria.
+desplegar asistente privado 1 "$ASISTENTE_VARS" "$ASISTENTE_SECRETOS"
+
 echo "== Gateway y web"
-desplegar gateway publico 3 "$COMUNES,CORS_ORIGIN=$ORIGEN" "$SECRETOS,EDGE_SECRET=EDGE_SECRET:latest"
+desplegar gateway publico 3 "$COMUNES,CORS_ORIGIN=$ORIGEN,ASISTENTE_URL=$(url asistente)" \
+  "$SECRETOS,EDGE_SECRET=EDGE_SECRET:latest"
 desplegar web publico 3 "SITE_ADDRESS=:8080,GATEWAY_UPSTREAM=$(url gateway)" "EDGE_SECRET=EDGE_SECRET:latest"
 
 echo "== Comprobando $ORIGEN/api/estado"

@@ -203,3 +203,111 @@ export async function descargar(path: string, nombre: string): Promise<void> {
     end();
   }
 }
+
+// ---------- streaming (Server-Sent Events sobre POST) ----------
+
+export interface EventoStream {
+  tipo: string;
+  datos: Record<string, unknown>;
+}
+
+/** Lector incremental de text/event-stream: acepta fragmentos de cualquier tamaño (un evento puede llegar partido). */
+export function crearLectorSSE(onEvento: (e: EventoStream) => void) {
+  let buffer = '';
+  const procesar = (bloque: string) => {
+    let tipo = 'message';
+    const datos: string[] = [];
+    for (const linea of bloque.split('\n')) {
+      if (!linea || linea.startsWith(':')) continue; // comentario o latido
+      const i = linea.indexOf(':');
+      const campo = i === -1 ? linea : linea.slice(0, i);
+      const valor = i === -1 ? '' : linea.slice(i + 1).replace(/^ /, '');
+      if (campo === 'event') tipo = valor;
+      else if (campo === 'data') datos.push(valor);
+    }
+    if (!datos.length) return;
+    try {
+      const v: unknown = JSON.parse(datos.join('\n'));
+      onEvento({ tipo, datos: v && typeof v === 'object' ? (v as Record<string, unknown>) : {} });
+    } catch {
+      /* evento mal formado: se ignora */
+    }
+  };
+  return {
+    push(fragmento: string) {
+      buffer += fragmento.replace(/\r\n?/g, '\n');
+      let fin: number;
+      while ((fin = buffer.indexOf('\n\n')) !== -1) {
+        procesar(buffer.slice(0, fin));
+        buffer = buffer.slice(fin + 2);
+      }
+    },
+    end() {
+      if (buffer.trim()) procesar(buffer);
+      buffer = '';
+    },
+  };
+}
+
+/**
+ * POST con respuesta en streaming (SSE). Reutiliza la sesión de `api`: token en memoria, cookie de refresh y una
+ * renovación con un reintento ante 401. No activa el aviso "Conectando…" (una respuesta larga no es lentitud).
+ * Errores HTTP → ApiError (con retryAfter en 429); cancelación → AbortError.
+ */
+export async function apiStream(
+  path: string,
+  body: unknown,
+  opts: { signal?: AbortSignal; onEvento: (e: EventoStream) => void },
+): Promise<void> {
+  const doFetch = () =>
+    fetch(`${BASE}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      signal: opts.signal,
+      headers: {
+        accept: 'text/event-stream',
+        'content-type': 'application/json',
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+
+  let res: Response;
+  try {
+    res = await doFetch();
+    if (res.status === 401) {
+      const s = await refreshSession();
+      if (s) res = await doFetch();
+    }
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError({
+      title: 'Sin conexión',
+      status: 0,
+      detail: 'No se pudo contactar al servidor. Revise su conexión.',
+    });
+  }
+  if (!res.ok) throw new ApiError(toProblem(res, await parse(res)));
+  if (!res.body) throw new ApiError({ title: 'Respuesta inválida', status: res.status });
+
+  const lector = crearLectorSSE(opts.onEvento);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      lector.push(value);
+    }
+    lector.end();
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    if (opts.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
+    throw new ApiError({
+      title: 'Conexión interrumpida',
+      status: 0,
+      detail: 'Se perdió la conexión mientras llegaba la respuesta.',
+    });
+  } finally {
+    reader.releaseLock();
+  }
+}

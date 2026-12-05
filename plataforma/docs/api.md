@@ -116,10 +116,20 @@ Además: `GET/POST /producto-proveedor`, `PATCH /producto-proveedor/:idProducto/
 | GET    | `/bff/dashboard`                 | Tablero: KPI del último mes con datos hasta la fecha de corte, serie mensual, ventas por sede, alertas, pedidos más antiguos. Las partes que fallen llegan en `null` y se listan en `parcial`. Roles con lectura de reportes. |
 | GET    | `/bff/pedidos/:idSede/:idPedido` | Pedido de ventas + `cliente_detalle` (catálogo) + `vendedor_detalle` (identidad). Si catálogo o identidad fallan, esos campos son `null`.                                                                                     |
 
+## Asistente de IA — `/api/asistente` (solo lectura)
+
+Servicio `services/asistente` (puerto 4007). No es un dominio de la matriz: el gateway lo registra aparte, exige JWT (cualquier rol), no comprime la respuesta y usa `ASISTENTE_TIMEOUT_MS` (60 s). Cada mensaje queda en la auditoría como `SELECT asistente:/chat`.
+
+| Método | Ruta              | Descripción                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------ | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/asistente/chat` | Cuerpo `{ messages: [{ role: 'user' \| 'assistant', content: string }] }` (alternados, terminando en `user`; cualquier otro campo o bloque → 400). Respuesta `text/event-stream` con eventos `delta` (`{texto}`), `status` (`{mensaje}`), `error` (`{mensaje, codigo, requestId}`) y `done`, más latidos `: ping`. 429 por usuario (`CHAT_RATE_LIMIT_PER_MIN`, `CHAT_DAILY_LIMIT`, en memoria), 503 si `CHAT_ENABLED=false` o sin `GOOGLE_API_KEY`. |
+
+Las consultas del asistente van directo a las rutas `/v1` de catálogo, inventarios, compras y ventas **con el JWT del usuario** (cada servicio aplica su matriz y su sede), nunca a `/internal` ni con `x-service-token`. Por eso esas lecturas no pasan por la auditoría del gateway.
+
 ## Salud
 
-| Ruta                    | Uso                                                             |
-| ----------------------- | --------------------------------------------------------------- |
-| `GET <servicio>/health` | Vivo (no toca la base). Lo usa el `HEALTHCHECK` del contenedor. |
-| `GET <servicio>/ready`  | Lista (consulta la base; 503 si no llega).                      |
-| `GET /api/estado`       | Estado agregado de los seis servicios, para monitoreo.          |
+| Ruta                    | Uso                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| `GET <servicio>/health` | Vivo (no toca la base). Lo usa el `HEALTHCHECK` del contenedor.                        |
+| `GET <servicio>/ready`  | Lista (consulta la base; 503 si no llega). El asistente no usa base: responde siempre. |
+| `GET /api/estado`       | Estado agregado de los seis servicios y el asistente, para monitoreo.                  |
