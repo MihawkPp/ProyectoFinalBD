@@ -2,6 +2,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { ChevronsLeft, ChevronsRight } from 'lucide-react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { useAuth } from '@/lib/auth';
+import { useTheme } from '@/lib/theme';
 import { navPara, type NavItem } from '@/lib/nav';
 import { cn } from '@/lib/utils';
 
@@ -23,6 +24,7 @@ export function Sidebar({
 }) {
   const { usuario } = useAuth();
   const { pathname } = useLocation();
+  const lara = useTheme().tema === 'lara';
   if (!usuario) return null;
   const items = navPara(usuario.rol);
 
@@ -34,22 +36,34 @@ export function Sidebar({
           collapsed && 'justify-center px-0',
         )}
       >
-        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg">
-          <svg viewBox="0 0 32 32" className="size-5" aria-hidden>
-            <path
-              d="M9 22V10h9a4 4 0 0 1 0 8h-5"
-              stroke="currentColor"
-              strokeWidth="2.8"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
+        {lara ? (
+          <img
+            src="/marca/lara-guacamayo.webp"
+            alt=""
+            width={128}
+            height={128}
+            className="size-9 shrink-0 object-contain"
+          />
+        ) : (
+          <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg">
+            <svg viewBox="0 0 32 32" className="size-5" aria-hidden>
+              <path
+                d="M9 22V10h9a4 4 0 0 1 0 8h-5"
+                stroke="currentColor"
+                strokeWidth="2.8"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+        )}
         {!collapsed && (
           <div className="leading-tight">
-            <p className="text-[13.5px] font-semibold">Plataforma</p>
-            <p className="text-[11.5px] text-fg-muted">Gestión empresarial</p>
+            <p className="text-[13.5px] font-semibold">{lara ? 'Lara' : 'Plataforma'}</p>
+            <p className="text-[11.5px] text-fg-muted">
+              {lara ? 'Alegría al mejor precio' : 'Gestión empresarial'}
+            </p>
           </div>
         )}
       </div>

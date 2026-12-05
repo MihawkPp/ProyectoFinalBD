@@ -1,4 +1,4 @@
-import { Bell, Building2, LogOut, Menu, Monitor, Moon, Search, Sun, UserCircle } from 'lucide-react';
+import { Bell, Bird, Building2, LogOut, Menu, Monitor, Moon, Search, Sun, UserCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { esAlcanceGlobal } from '@empresa/shared/permissions';
 import { useAuth } from '@/lib/auth';
@@ -35,6 +35,7 @@ export function Header({ onOpenMenu, onOpenSearch }: { onOpenMenu: () => void; o
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur lg:px-6">
+      <div className="marca-franja pointer-events-none absolute inset-x-0 -bottom-px h-[3px]" aria-hidden />
       <Button variant="ghost" size="icon" className="lg:hidden" onClick={onOpenMenu} aria-label="Abrir menú">
         <Menu className="size-5" />
       </Button>
@@ -136,6 +137,9 @@ export function Header({ onOpenMenu, onOpenSearch }: { onOpenMenu: () => void; o
               </DropdownRadioItem>
               <DropdownRadioItem value="sistema">
                 <Monitor className="mr-2 size-4 text-fg-muted" /> Según el sistema
+              </DropdownRadioItem>
+              <DropdownRadioItem value="lara">
+                <Bird className="mr-2 size-4 text-fg-muted" /> Lara
               </DropdownRadioItem>
             </DropdownRadioGroup>
             <DropdownSeparator />

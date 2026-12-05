@@ -318,7 +318,7 @@ function LineaTiempo({ estado }: { estado: PedidoDetalle['estado'] }) {
               i < actual
                 ? 'bg-success text-white'
                 : i === actual
-                  ? 'bg-accent text-white'
+                  ? 'bg-accent text-accent-fg'
                   : 'bg-surface-2 text-fg-muted',
             )}
           >

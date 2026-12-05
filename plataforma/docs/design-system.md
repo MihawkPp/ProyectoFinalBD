@@ -19,7 +19,9 @@ Guía de la interfaz. Los tokens viven en `web/src/styles/index.css`; los compon
 | `accent`, `accent-hover`, `accent-soft`, `accent-fg` | verde petróleo (`oklch(0.5 0.09 185)`): botón primario, ítem activo, foco |
 | `success`, `warning`, `danger`, `info` (+ `-soft`)   | estados                                                                   |
 
-El modo oscuro redefine los mismos tokens bajo `.dark`. El tema se elige entre Claro, Oscuro y Sistema (respeta `prefers-color-scheme`); se aplica antes de pintar para evitar parpadeo.
+El modo oscuro redefine los mismos tokens bajo `.dark`. El tema se elige entre Claro, Oscuro, Sistema (respeta `prefers-color-scheme`) y **Lara**; se aplica antes de pintar para evitar parpadeo y se recuerda en el navegador.
+
+**Modo Lara** (`.lara`): la identidad de la marca. Base clara y cálida (fondo crema, superficies blancas), acento naranja (`oklch(0.545 0.18 40)`), rojo del logo para `danger` y la paleta del guacamayo (verde, amarillo, azul) para los estados. Añade una franja de 3 px con el degradado del logo bajo el encabezado (`.marca-franja`) y tiñe el panel de marca del login (`--hero-*`). En este modo, el login muestra el logo (`web/public/marca/lara-logo.webp`) y el menú lateral cambia la «P» por el guacamayo (`lara-guacamayo.webp`) con el nombre «Lara · Alegría al mejor precio». Todos los pares de texto cumplen WCAG AA (ver el comentario en `index.css`). Como solo redefine tokens, cualquier componente nuevo que use los tokens semánticos queda bien en los cuatro temas: **no use colores fijos** (`text-white`, `bg-[oklch(...)]`) fuera del panel de marca.
 
 **Forma:** radios de 6, 8, 10 y 12 px (controles 8, tarjetas 12). **Sombras:** `shadow-sm` en tarjetas y `shadow-md` en menús, diálogos y hover. **Tipografía:** Inter Variable con cifras tabulares (`tnum`), títulos de página de 22 px semibold y de tarjeta de 15 px.
 
