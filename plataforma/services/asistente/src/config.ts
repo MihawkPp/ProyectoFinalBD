@@ -19,8 +19,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env) {
       TRUST_PROXY: opcional(z.string().default('loopback,uniquelocal')),
       LOG_LEVEL: opcional(z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional()),
       // Opcional: sin clave el servicio arranca (CI, e2e) y el chat responde 503.
-      ANTHROPIC_API_KEY: opcional(z.string().min(1).optional()),
-      ANTHROPIC_MODEL: opcional(z.string().min(1).max(100).default('claude-haiku-5-5')),
+      GOOGLE_API_KEY: opcional(z.string().min(1).optional()),
+      // Flash-Lite: el modelo con más cuota en el nivel gratuito de Gemini.
+      GOOGLE_MODEL: opcional(z.string().min(1).max(100).default('gemini-3.5-flash-lite')),
       CHAT_ENABLED: opcional(
         z
           .enum(['true', 'false'])

@@ -52,7 +52,7 @@ services:
     image: plataforma/reportes
     build: { context: ., args: { APP: services/reportes, PORT: '4006' } }
   # Asistente de IA: SIN el ancla x-servicio, para que NO reciba todo .env (ni INTERNAL_SERVICE_TOKEN ni las
-  # cadenas de conexión). Solo llama a las rutas /v1 con el JWT del usuario. Sin ANTHROPIC_API_KEY, el chat da 503.
+  # cadenas de conexión). Solo llama a las rutas /v1 con el JWT del usuario. Sin GOOGLE_API_KEY, el chat da 503.
   asistente:
     image: plataforma/asistente
     build: { context: ., args: { APP: services/asistente, PORT: '4007' } }
@@ -67,8 +67,8 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       JWT_SECRET: ${JWT_SECRET:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GOOGLE_MODEL: ${GOOGLE_MODEL:-gemini-3.5-flash-lite}
       CHAT_ENABLED: ${CHAT_ENABLED:-true}
       CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS:-1000}
       CHAT_MAX_ASSISTANT_CHARS: ${CHAT_MAX_ASSISTANT_CHARS:-4000}

@@ -1,5 +1,6 @@
 // POST /v1/chat de punta a punta con app.inject: autenticación, validación estricta de la entrada, límites,
 // SSE, bucle de herramientas y espía sobre todo lo que se envía al modelo. Sin Postgres ni red.
+import { ApiError, type Part } from '@google/genai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { ErrorLlm } from '../src/clients/llm';
@@ -307,12 +308,15 @@ describe('SSE y bucle de herramientas', () => {
       'abiertos',
     ])
       expect(r.body).not.toContain(prohibido);
-    // El modelo recibió el resultado como tool_result, con su respuesta anterior intacta.
+    // El modelo recibió el resultado como functionResponse (con el id de su llamada), y su turno anterior intacto,
+    // incluida la firma del pensamiento que Gemini exige recibir de vuelta.
     const segunda = llm.peticiones[1]!;
-    const resultado = segunda.messages.at(-1)!.content as { type: string; content: string }[];
-    expect(resultado[0]!.type).toBe('tool_result');
-    expect(resultado[0]!.content).toContain('PV-2-1');
+    const resultado = segunda.messages.at(-1)!.content as Part[];
+    expect(resultado[0]!.functionResponse?.id).toBe('toolu_1_0');
+    expect(resultado[0]!.functionResponse?.name).toBe('consultar_pedidos');
+    expect(String(resultado[0]!.functionResponse?.response?.output)).toContain('PV-2-1');
     expect(JSON.stringify(segunda.messages.at(-2))).toContain('PENSAMIENTO_OCULTO');
+    expect(JSON.stringify(segunda.messages.at(-2))).toContain('thoughtSignature');
   });
 
   it(`máximo ${MAX_RONDAS_HERRAMIENTAS} rondas de herramientas; la última obliga a responder con texto`, async () => {
@@ -342,17 +346,24 @@ describe('SSE y bucle de herramientas', () => {
     expect(llm.peticiones).toHaveLength(1);
   });
 
+  // Errores tal como los lanza el SDK de Google (ApiError con status HTTP) y los propios del adaptador.
+  const apiError = (status: number) => new ApiError({ message: `gemini ${status} stack interno`, status });
   it.each<[string, Error, string]>([
-    ['429 del proveedor', new ErrorLlm('ocupado', 429), 'ocupado'],
-    ['529 sobrecargado', new ErrorLlm('ocupado', 529), 'ocupado'],
-    ['timeout', new ErrorLlm('tiempo_agotado'), 'tiempo_agotado'],
+    ['429 cuota de Gemini', apiError(429), 'ocupado'],
+    ['503 modelo sobrecargado', apiError(503), 'ocupado'],
+    ['500 del proveedor', apiError(500), 'no_disponible'],
+    ['504 del proveedor', apiError(504), 'tiempo_agotado'],
+    ['404 modelo inexistente', apiError(404), 'error_interno'],
+    ['timeout del SDK', Object.assign(new Error('timeout'), { name: 'TimeoutError' }), 'tiempo_agotado'],
+    ['sin red', new TypeError('fetch failed'), 'no_disponible'],
+    ['respuesta bloqueada por Gemini', new ErrorLlm('respuesta_bloqueada'), 'respuesta_bloqueada'],
     ['fallo inesperado', new Error('stack interno con detalles'), 'error_interno'],
   ])('%s → error amigable sin detalles internos', async (_n, err, codigo) => {
     const { app } = await montar(() => ({ error: err }));
     const r = await enviar(app, 'admin', pregunta('hola'));
     const e = eventosSSE(r.body).find((x) => x.tipo === 'error')!;
     expect(e.datos.codigo).toBe(codigo);
-    expect(String(e.datos.mensaje)).not.toMatch(/stack|interno con detalles|anthropic/i);
+    expect(String(e.datos.mensaje)).not.toMatch(/stack|interno con detalles|google|gemini/i);
     expect(e.datos.requestId).toBeTruthy();
   });
 
@@ -374,35 +385,40 @@ describe('SSE y bucle de herramientas', () => {
 });
 
 describe('prompt y espía sobre el modelo', () => {
-  it('system en 3 bloques: 2 estáticos con caché y 1 dinámico sin caché, desde el token', async () => {
+  it('system: estático + guía del rol + contexto de la sesión al final, desde el token; nunca en el historial', async () => {
     const { app, llm } = await montar();
     await enviar(app, 'vendedorSur', pregunta('hola'));
-    const sys = llm.peticiones[0]!.system;
-    expect(sys).toHaveLength(3);
-    expect(sys[0]!.cache_control).toEqual({ type: 'ephemeral' });
-    expect(sys[1]!.cache_control).toEqual({ type: 'ephemeral' });
-    expect(sys[1]!.text).toContain('Guía para el rol Vendedor');
-    expect(sys[2]!.cache_control).toBeUndefined();
-    expect(sys[2]!.text).toContain('Rol del usuario: Vendedor');
-    expect(sys[2]!.text).toContain('Sede propia del usuario: Sede Sur');
-    // Las herramientas son idénticas para todos (cacheables).
+    const req = llm.peticiones[0]!;
+    const partes = req.system.split('\n\n---\n\n');
+    expect(partes[1]).toContain('# Base de conocimiento');
+    expect(req.system).toContain('Guía para el rol Vendedor');
+    const contexto = partes.at(-1)!;
+    expect(contexto).toMatch(/^# Contexto de la sesión/);
+    expect(contexto).toContain('Rol del usuario: Vendedor');
+    expect(contexto).toContain('Sede propia del usuario: Sede Sur');
+    // El historial que ve el modelo es solo el del usuario: el contexto no va como mensaje (no se puede imitar).
+    expect(req.messages).toEqual([{ role: 'user', content: 'hola' }]);
+    // Herramientas y parte estática idénticas para todos (prefijo reutilizable por la caché implícita).
     const otro = await montar();
     await enviar(otro.app, 'admin', pregunta('hola'));
     expect(JSON.stringify(otro.llm.peticiones[0]!.tools)).toBe(JSON.stringify(llm.peticiones[0]!.tools));
-    expect(otro.llm.peticiones[0]!.system[0]!.text).toBe(sys[0]!.text);
+    const estatico = (s: string) => s.split('\n\n---\n\n').slice(0, 2).join();
+    expect(estatico(otro.llm.peticiones[0]!.system)).toBe(estatico(req.system));
   });
 
-  it('rol sin guía propia: se omite el bloque 2', () => {
+  it('rol sin guía propia: se omite esa parte', () => {
     const r = cargarRecursos();
     const p = new ConstructorPrompt({ ...r, porRol: {} });
-    expect(p.sistema({ rol: 'AUDITOR' }, null, new Date())).toHaveLength(2);
+    const sys = p.sistema({ rol: 'AUDITOR' }, null, new Date());
+    expect(sys).not.toContain('Guía para el rol');
+    expect(sys.split('\n\n---\n\n').at(-1)).toContain('Rol del usuario: Auditor');
   });
 
   it('si el nombre de la sede no se puede obtener, se omite', async () => {
     const { app, llm, servicios } = await montar();
     servicios.forzar.set('/v1/sedes', 500);
     await enviar(app, 'vendedorSur', pregunta('hola'));
-    expect(llm.peticiones[0]!.system[2]!.text).not.toContain('Sede propia');
+    expect(llm.peticiones[0]!.system).not.toContain('Sede propia');
   });
 
   it.each<[ClaveUsuario, { nombre: string; input: unknown }[], number[]]>([

@@ -5,7 +5,7 @@ import { signAccessToken, type AuthUser, type Rol } from '@empresa/shared';
 import { loadConfig } from '../src/config';
 import type { Servicio } from '../src/config';
 import type { LlamadaServicio, RespuestaServicio, ServiciosPort } from '../src/clients/servicios.client';
-import type { LlmPort, PeticionLlm, RespuestaLlm, UsoTokens } from '../src/clients/llm';
+import type { LlmPort, MotivoFin, PeticionLlm, RespuestaLlm, UsoTokens } from '../src/clients/llm';
 
 export const SECRET = 'j'.repeat(48);
 
@@ -484,7 +484,7 @@ export interface PasoGuion {
   texto?: string[];
   herramientas?: { nombre: string; input: unknown }[];
   error?: Error;
-  stopReason?: string;
+  stopReason?: MotivoFin;
   uso?: Partial<UsoTokens>;
 }
 
@@ -507,12 +507,15 @@ export class LlmGuion implements LlmPort {
       input: h.input,
     }));
     return {
+      // Partes como las devuelve Gemini: pensamiento con firma, texto y llamadas a funciones.
       contenido: [
         ...(herramientas.length
-          ? [{ type: 'thinking', thinking: 'PENSAMIENTO_OCULTO', signature: 'firma' }]
+          ? [{ text: 'PENSAMIENTO_OCULTO', thought: true, thoughtSignature: 'firma' }]
           : []),
-        ...(paso.texto?.length ? [{ type: 'text', text: paso.texto.join('') }] : []),
-        ...herramientas.map((h) => ({ type: 'tool_use', id: h.id, name: h.nombre, input: h.input })),
+        ...(paso.texto?.length ? [{ text: paso.texto.join('') }] : []),
+        ...herramientas.map((h) => ({
+          functionCall: { id: h.id, name: h.nombre, args: h.input as Record<string, unknown> },
+        })),
       ],
       herramientas,
       stopReason: paso.stopReason ?? (herramientas.length ? 'tool_use' : 'end_turn'),
@@ -520,7 +523,6 @@ export class LlmGuion implements LlmPort {
         input: 100,
         output: 20,
         cacheRead: this.i > 1 ? 900 : 0,
-        cacheWrite: this.i > 1 ? 0 : 900,
         ...paso.uso,
       },
     };

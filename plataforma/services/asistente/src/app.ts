@@ -3,7 +3,7 @@ import type { Config } from './config';
 import { cargarRecursos, canarioDe } from './recursos';
 import { ServiciosHttp, type ServiciosPort } from './clients/servicios.client';
 import { CatalogoCache } from './clients/catalogo.cache';
-import { AnthropicLlm, type LlmPort } from './clients/llm';
+import { GeminiLlm, type LlmPort } from './clients/llm';
 import { EjecutorHerramientas } from './tools/ejecutor';
 import { ConstructorPrompt } from './services/prompt';
 import { ChatService } from './services/chat.service';
@@ -34,10 +34,10 @@ export async function buildApp(config: Config, deps: AppDeps = {}) {
   const llm =
     deps.llm !== undefined
       ? deps.llm
-      : config.ANTHROPIC_API_KEY
-        ? new AnthropicLlm(config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL, config.CHAT_MAX_OUTPUT_TOKENS)
+      : config.GOOGLE_API_KEY
+        ? new GeminiLlm(config.GOOGLE_API_KEY, config.GOOGLE_MODEL, config.CHAT_MAX_OUTPUT_TOKENS)
         : null;
-  if (!llm) app.log.warn('ANTHROPIC_API_KEY no está configurada: el chat responderá 503.');
+  if (!llm) app.log.warn('GOOGLE_API_KEY no está configurada: el chat responderá 503.');
   if (!config.CHAT_ENABLED) app.log.warn('CHAT_ENABLED=false: el chat responderá 503.');
 
   const chat = llm

@@ -86,7 +86,7 @@ El script (`deploy/cloudrun/preparar.sh`) es idempotente y hace todo lo de Googl
 - Crea dos cuentas de servicio: `plataforma-run` (la usan los contenedores) y `plataforma-deploy` (la usa GitHub).
 - **Te pide las 6 cadenas de Neon** de la rama `produccion` (pooled, con `sslmode=require`, sin `&channel_binding=require`). Se escriben a ciegas: no se ven en pantalla ni quedan en el historial. Se copian de Neon → proyecto → **Connect** → rama `produccion`.
 - Genera `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` y `EDGE_SECRET` aleatorios (nadie necesita verlos).
-- Pide (opcional, a ciegas) `ANTHROPIC_API_KEY` para el asistente de IA. Si la omites, el asistente se despliega desactivado (503). Si el proyecto ya estaba preparado, vuelve a ejecutar el script para crearla y para dar a `plataforma-deploy` el rol `secretmanager.viewer` (solo metadatos), con el que el CI comprueba si existe.
+- Pide (opcional, a ciegas) `GOOGLE_API_KEY` (clave de Gemini de Google AI Studio) para el asistente de IA. Si la omites, el asistente se despliega desactivado (503). Si el proyecto ya estaba preparado, vuelve a ejecutar el script para crearla y para dar a `plataforma-deploy` el rol `secretmanager.viewer` (solo metadatos), con el que el CI comprueba si existe.
 - Configura Workload Identity Federation para que solo la rama `main` de `MihawkPp/ProyectoFinalBD` pueda desplegar.
 
 Al final imprime cinco valores. Si más adelante necesitas cambiar una cadena de Neon, vuelve a ejecutarlo con `REEMPLAZAR=1 bash …/preparar.sh`.

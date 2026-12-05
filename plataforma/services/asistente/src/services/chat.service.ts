@@ -1,9 +1,17 @@
 // Bucle del chat, solo en el servidor: modelo → herramientas (máx. 4 rondas) → respuesta en streaming.
-// Los bloques tool_use / tool_result y el thinking nunca salen al cliente; solo texto, estados, errores y `done`.
+// Las llamadas a herramientas (functionCall / functionResponse) y el pensamiento del modelo nunca salen al cliente;
+// solo texto, estados, errores y `done`.
 // Los resultados de herramientas no persisten entre turnos: el cliente solo reenvía texto user/assistant.
 import type { Config } from '../config';
 import type { CatalogoCache } from '../clients/catalogo.cache';
-import { traducirErrorLlm, type LlmPort, type MensajeLlm, type UsoTokens } from '../clients/llm';
+import type { Part } from '@google/genai';
+import {
+  resultadoHerramienta,
+  traducirErrorLlm,
+  type LlmPort,
+  type MensajeLlm,
+  type UsoTokens,
+} from '../clients/llm';
 import type { MensajeChat } from '../schemas';
 import { ESTADO_HERRAMIENTA, HERRAMIENTAS, type NombreHerramienta } from '../tools/definiciones';
 import type { ContextoEjecucion, EjecutorHerramientas } from '../tools/ejecutor';
@@ -102,7 +110,7 @@ export class ChatService {
 
   async responder(ctx: ContextoEjecucion, historial: MensajeChat[], emisor: Emisor): Promise<void> {
     const t0 = Date.now();
-    const uso: UsoTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const uso: UsoTokens = { input: 0, output: 0, cacheRead: 0 };
     const herramientas: RegistroHerramienta[] = [];
     let rondas = 0;
     let resultado = 'ok';
@@ -141,14 +149,13 @@ export class ChatService {
         uso.input += r.uso.input;
         uso.output += r.uso.output;
         uso.cacheRead += r.uso.cacheRead;
-        uso.cacheWrite += r.uso.cacheWrite;
         if (guardia.filtrado) break;
         if (r.stopReason !== 'tool_use' || r.herramientas.length === 0 || ronda === MAX_RONDAS_HERRAMIENTAS) {
           if (r.stopReason === 'max_tokens') guardia.push('\n\n(La respuesta se recortó por longitud.)');
           break;
         }
         messages.push({ role: 'assistant', content: r.contenido });
-        const resultados: unknown[] = [];
+        const resultados: Part[] = [];
         for (const h of r.herramientas) {
           emisor.enviar({
             tipo: 'status',
@@ -169,7 +176,7 @@ export class ChatService {
             error('sesion_expirada');
             return;
           }
-          resultados.push({ type: 'tool_result', tool_use_id: h.id, content: res.contenido });
+          resultados.push(resultadoHerramienta(h, res.contenido));
         }
         messages.push({ role: 'user', content: resultados });
       }
@@ -202,7 +209,7 @@ export class ChatService {
           rondas,
           herramientas,
           tokens: { entrada: uso.input, salida: uso.output },
-          cache: { cache_read_input_tokens: uso.cacheRead, cache_creation_input_tokens: uso.cacheWrite },
+          cache: { cached_content_tokens: uso.cacheRead },
           latencia_ms: Date.now() - t0,
           resultado,
         },

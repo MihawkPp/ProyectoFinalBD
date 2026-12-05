@@ -1,7 +1,9 @@
 // Lista CERRADA de herramientas de solo lectura. Es estática e idéntica para todos los usuarios (se cachea con el
 // prompt); la autorización vive en el ejecutor y en cada servicio, nunca en estas descripciones.
 // Ningún parámetro identifica al usuario, su rol o su sede: eso sale siempre del token verificado.
-import type Anthropic from '@anthropic-ai/sdk';
+// Los esquemas van en JSON Schema estándar (parametersJsonSchema). Son una guía para el modelo: la validación real
+// la hace el ejecutor con zod .strict().
+import type { FunctionDeclaration } from '@google/genai';
 
 export const NOMBRES_HERRAMIENTAS = [
   'buscar_productos',
@@ -35,12 +37,12 @@ const sede = texto(
   'Nombre o código de una sede, p. ej. "Norte", "Sede Sur", "Centro de Distribucion" o "2".',
 );
 
-export const HERRAMIENTAS: Anthropic.Tool[] = [
+export const HERRAMIENTAS: FunctionDeclaration[] = [
   {
     name: 'buscar_productos',
     description:
       'Busca productos del catálogo por SKU o nombre y/o categoría. Devuelve SKU, nombre, categoría, unidad, precio de lista y estado (máximo 20).',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -54,7 +56,7 @@ export const HERRAMIENTAS: Anthropic.Tool[] = [
     name: 'consultar_existencias',
     description:
       'Existencias de inventario por almacén y producto (modo "detalle") o totales por sede (modo "resumen"), con nivel de alerta OK, CRITICO (bajo mínimo) o AGOTADO. Solo para roles con acceso a Inventario.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -70,7 +72,7 @@ export const HERRAMIENTAS: Anthropic.Tool[] = [
     name: 'consultar_transferencias',
     description:
       'Transferencias de mercancía entre almacenes: una por número, las que están en tránsito, o un listado filtrado por estado, sede de origen/destino y fechas de solicitud. Solo para roles con acceso a Inventario.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -92,7 +94,7 @@ export const HERRAMIENTAS: Anthropic.Tool[] = [
     name: 'consultar_ordenes_compra',
     description:
       'Órdenes de compra a proveedores: una por número, un listado filtrado (estado, vencidas, proveedor, almacén destino, fechas) o, en modo "pendientes", las líneas con unidades por recibir. Solo para roles con acceso a Compras.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -119,7 +121,7 @@ export const HERRAMIENTAS: Anthropic.Tool[] = [
     name: 'consultar_pedidos',
     description:
       'Pedidos de venta: uno por número (PV-<sede>-<número>, con productos y pagos) o un listado filtrado por sede, almacén, estado, abiertos, con saldo y fechas. No incluye datos de clientes. Solo para roles con acceso a Ventas.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {

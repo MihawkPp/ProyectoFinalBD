@@ -89,15 +89,15 @@ esperar "${pids[@]}"
 
 echo "== Asistente de IA (privado)"
 # Mínimo privilegio: sin INTERNAL_SERVICE_TOKEN ni cadenas de Neon; solo JWT_SECRET y, si existe en Secret Manager,
-# ANTHROPIC_API_KEY (sin ella el servicio arranca y el chat responde 503). Llama a /v1 con el JWT del usuario.
+# GOOGLE_API_KEY (sin ella el servicio arranca y el chat responde 503). Llama a /v1 con el JWT del usuario.
 ASISTENTE_VARS="NODE_ENV=production,HOST=0.0.0.0,CLOUD_RUN_AUTH=true,TRUST_PROXY=true"
 ASISTENTE_VARS+=",CATALOGO_URL=$(url catalogo),INVENTARIOS_URL=$(url inventarios),COMPRAS_URL=$(url compras)"
-ASISTENTE_VARS+=",VENTAS_URL=$(url ventas),ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-haiku-5-5}"
+ASISTENTE_VARS+=",VENTAS_URL=$(url ventas),GOOGLE_MODEL=${GOOGLE_MODEL:-gemini-3.5-flash-lite}"
 ASISTENTE_SECRETOS="JWT_SECRET=JWT_SECRET:latest"
-if gcloud secrets describe ANTHROPIC_API_KEY --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
-  ASISTENTE_SECRETOS+=",ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest"
+if gcloud secrets describe GOOGLE_API_KEY --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+  ASISTENTE_SECRETOS+=",GOOGLE_API_KEY=GOOGLE_API_KEY:latest"
 else
-  echo "   Aviso: falta el secreto ANTHROPIC_API_KEY; el asistente quedará desactivado (503)."
+  echo "   Aviso: falta el secreto GOOGLE_API_KEY; el asistente quedará desactivado (503)."
 fi
 # Una instancia: los límites de mensajes por usuario viven en memoria.
 desplegar asistente privado 1 "$ASISTENTE_VARS" "$ASISTENTE_SECRETOS"

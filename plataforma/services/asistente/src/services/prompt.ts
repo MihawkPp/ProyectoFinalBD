@@ -1,16 +1,12 @@
-// System prompt en 3 bloques:
-//  1. estático (instrucciones + general.md), con cache_control: idéntico para todos los usuarios;
-//  2. estático por rol (rol_<ROL>.md), con cache_control; se omite si el rol no tiene archivo;
-//  3. dinámico SIN caché, construido desde el token verificado: fecha, rol y sede propia. Es solo informativo:
+// Instrucciones del sistema (systemInstruction de Gemini), en un solo texto con 3 partes en este orden:
+//  1. estática (instrucciones + general.md): idéntica para todos los usuarios;
+//  2. estática por rol (rol_<ROL>.md); se omite si el rol no tiene archivo;
+//  3. dinámica, construida desde el token verificado: fecha, rol y sede propia. Es solo informativa:
 //     los permisos los aplican el ejecutor de herramientas y los servicios, nunca el prompt.
+// Lo estático va primero para que Gemini reutilice el prefijo con su caché implícita.
+// El contexto de la sesión va SIEMPRE aquí y nunca como mensaje del historial: así el usuario no puede imitarlo.
 import { DOMINIOS, MATRIZ, todayBogota, type AuthUser, type Dominio, type Rol } from '@empresa/shared';
 import type { Recursos } from '../recursos';
-
-export interface BloqueSistema {
-  type: 'text';
-  text: string;
-  cache_control?: { type: 'ephemeral' };
-}
 
 export const ROL_LABEL: Record<Rol, string> = {
   ADMINISTRADOR: 'Administrador',
@@ -30,25 +26,21 @@ const MODULO: Record<Dominio, string> = {
   identidad: 'Administración',
 };
 
+const SEPARADOR = '\n\n---\n\n';
 const ddmmaaaa = (iso: string) => iso.split('-').reverse().join('/');
 
 export class ConstructorPrompt {
-  private readonly estatico: BloqueSistema;
+  private readonly estatico: string;
 
   constructor(private readonly r: Recursos) {
-    this.estatico = {
-      type: 'text',
-      text: `${r.system}\n\n---\n\n# Base de conocimiento\n\n${r.general}`,
-      cache_control: { type: 'ephemeral' },
-    };
+    this.estatico = `${r.system}${SEPARADOR}# Base de conocimiento\n\n${r.general}`;
   }
 
-  sistema(user: Pick<AuthUser, 'rol'>, sedeNombre: string | null, ahora: Date): BloqueSistema[] {
-    const bloques: BloqueSistema[] = [this.estatico];
+  sistema(user: Pick<AuthUser, 'rol'>, sedeNombre: string | null, ahora: Date): string {
     const guia = this.r.porRol[user.rol];
-    if (guia) bloques.push({ type: 'text', text: guia, cache_control: { type: 'ephemeral' } });
-    bloques.push({ type: 'text', text: contextoSesion(user.rol, sedeNombre, ahora) });
-    return bloques;
+    return [this.estatico, ...(guia ? [guia] : []), contextoSesion(user.rol, sedeNombre, ahora)].join(
+      SEPARADOR,
+    );
   }
 }
 
