@@ -14,7 +14,20 @@
 }
 
 {$SITE_ADDRESS::80} {
-	encode zstd gzip
+	# El asistente responde en streaming (SSE): sin compresión, que puede retener los eventos en buffer.
+	@comprimible not path /api/asistente/*
+	encode @comprimible zstd gzip
+
+	# Asistente: cada evento se reenvía en cuanto llega (flush_interval -1).
+	handle /api/asistente/* {
+		reverse_proxy {$GATEWAY_UPSTREAM:gateway:8080} {
+			header_up Host {upstream_hostport}
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Edge-Secret "{$EDGE_SECRET}"
+			flush_interval -1
+		}
+	}
 
 	# API: el gateway aplica JWT, roles, rate-limit, CORS y auditoría.
 	handle /api/* {

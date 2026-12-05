@@ -1,4 +1,4 @@
-# Plataforma completa en contenedores: 6 servicios + gateway + web (Caddy).
+# Plataforma completa en contenedores: 6 servicios + asistente + gateway + web (Caddy).
 #   docker compose build      (detrás de un proxy con inspección TLS: ver docs/despliegue.md)
 #   docker compose up -d
 # Solo Caddy publica puertos; servicios y gateway quedan en la red interna.
@@ -51,11 +51,45 @@ services:
     <<: *servicio
     image: plataforma/reportes
     build: { context: ., args: { APP: services/reportes, PORT: '4006' } }
+  # Asistente de IA: SIN el ancla x-servicio, para que NO reciba todo .env (ni INTERNAL_SERVICE_TOKEN ni las
+  # cadenas de conexión). Solo llama a las rutas /v1 con el JWT del usuario. Sin GOOGLE_API_KEY, el chat da 503.
+  asistente:
+    image: plataforma/asistente
+    build: { context: ., args: { APP: services/asistente, PORT: '4007' } }
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 128m
+    networks: [interna]
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      JWT_SECRET: ${JWT_SECRET:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GOOGLE_MODEL: ${GOOGLE_MODEL:-gemini-3.5-flash-lite}
+      CHAT_ENABLED: ${CHAT_ENABLED:-true}
+      CHAT_MAX_MESSAGE_CHARS: ${CHAT_MAX_MESSAGE_CHARS:-1000}
+      CHAT_MAX_ASSISTANT_CHARS: ${CHAT_MAX_ASSISTANT_CHARS:-4000}
+      CHAT_MAX_HISTORY: ${CHAT_MAX_HISTORY:-10}
+      CHAT_MAX_OUTPUT_TOKENS: ${CHAT_MAX_OUTPUT_TOKENS:-2048}
+      CHAT_RATE_LIMIT_PER_MIN: ${CHAT_RATE_LIMIT_PER_MIN:-10}
+      CHAT_DAILY_LIMIT: ${CHAT_DAILY_LIMIT:-100}
+      CHAT_TOOL_TIMEOUT_MS: ${CHAT_TOOL_TIMEOUT_MS:-10000}
+      CATALOGO_URL: http://catalogo:4001
+      INVENTARIOS_URL: http://inventarios:4003
+      COMPRAS_URL: http://compras:4004
+      VENTAS_URL: http://ventas:4005
+    depends_on: [catalogo, inventarios, compras, ventas]
   gateway:
     <<: *servicio
     image: plataforma/gateway
     build: { context: ., args: { APP: gateway, PORT: '8080' } }
-    depends_on: [catalogo, identidad, inventarios, compras, ventas, reportes]
+    environment:
+      <<: *urls
+      ASISTENTE_URL: http://asistente:4007
+    depends_on: [catalogo, identidad, inventarios, compras, ventas, reportes, asistente]
   web:
     image: plataforma/web
     build: { context: ., dockerfile: web/Dockerfile }

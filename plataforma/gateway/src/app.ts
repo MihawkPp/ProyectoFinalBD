@@ -111,17 +111,17 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
     if (!autorizado(req.user, dominio, req.method)) throw forbidden();
   };
 
-  const auditHook = (dominio: Dominio) => async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!req.user || reply.statusCode >= 400 || !debeAuditar(dominio, req.method)) return;
-    const entry = {
-      id_usuario: req.user.idUsuario,
-      accion: accionDe(req.method, req.url),
-      objeto: objetoAuditado(dominio, req.url),
-    };
+  const auditar = (req: FastifyRequest, accion: string, objeto: string) => {
+    if (!req.user) return;
     // Sin bloquear la respuesta; un fallo de auditoría queda en el log.
-    audit(entry, req.id).catch((e) =>
+    audit({ id_usuario: req.user.idUsuario, accion, objeto }, req.id).catch((e) =>
       req.log.warn({ err: { message: (e as Error).message } }, 'no se pudo auditar'),
     );
+  };
+
+  const auditHook = (dominio: Dominio) => async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!req.user || reply.statusCode >= 400 || !debeAuditar(dominio, req.method)) return;
+    auditar(req, accionDe(req.method, req.url), objetoAuditado(dominio, req.url));
   };
 
   // Token de Cloud Run del servicio destino, obtenido en el preHandler (rewriteRequestHeaders es síncrono).
@@ -215,6 +215,34 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
     });
   }
 
+  // /api/asistente/chat → asistente /v1/chat. Registrado aparte (como /api/auth): el asistente no es un dominio
+  // de la matriz (un POST contaría como escritura y lo vería el menú). Cualquier rol autenticado; los permisos
+  // de los datos los aplican el asistente y cada servicio con el JWT del usuario.
+  // Sin compresión (SSE: cada evento debe salir en cuanto se escribe) y con su propio tiempo límite.
+  const RUTA_ASISTENTE = '/api/asistente/chat';
+  const guardAsistente = async (req: FastifyRequest) => {
+    if (/(^|\/)internal(\/|$)/i.test(req.url) || req.url.split('?')[0] !== RUTA_ASISTENTE)
+      throw new AppError(404, 'No encontrado', 'La ruta no existe.');
+    const token = bearer(req);
+    if (!token) throw unauthorized();
+    req.user = await verifyAccessToken(token, config.JWT_SECRET);
+    req.headers['x-no-compression'] = '1';
+  };
+  await registerProxy({
+    upstream: config.ASISTENTE_URL,
+    prefix: '/api/asistente',
+    rewritePrefix: '/v1',
+    httpMethods: ['POST'],
+    undici: { headersTimeout: config.ASISTENTE_TIMEOUT_MS, bodyTimeout: config.ASISTENTE_TIMEOUT_MS },
+    replyOptions,
+    preHandler: conIam(config.ASISTENTE_URL, guardAsistente),
+  });
+  // Una entrada por mensaje (las consultas de las herramientas van directo a los servicios y no pasan por aquí).
+  app.addHook('onResponse', async (req, reply) => {
+    if (req.url.split('?')[0] === RUTA_ASISTENTE && reply.statusCode < 400)
+      auditar(req, 'SELECT', 'asistente:/chat');
+  });
+
   app.addHook('onResponse', async (req, reply) => {
     if (req.method === 'POST' && req.url.split('?')[0] === '/api/auth/login' && reply.statusCode === 200) {
       wake().catch(() => undefined);
@@ -226,12 +254,16 @@ export async function buildGateway(config: Config, deps: GatewayDeps = {}) {
 
   // Estado agregado (para el health check del despliegue).
   app.get('/api/estado', async () => {
+    const destinos: [string, string, number][] = [
+      ...DOMINIOS.map((d): [string, string, number] => [d, config.upstreams[d], timeoutFor(d)]),
+      ['asistente', config.ASISTENTE_URL, config.UPSTREAM_TIMEOUT_MS],
+    ];
     const results = await Promise.all(
-      DOMINIOS.map(async (d) => {
+      destinos.map(async ([d, url, ms]) => {
         try {
-          const r = await fetch(`${config.upstreams[d]}/ready`, {
-            headers: await cabecerasCloudRun(config.upstreams[d]),
-            signal: AbortSignal.timeout(timeoutFor(d)),
+          const r = await fetch(`${url}/ready`, {
+            headers: await cabecerasCloudRun(url),
+            signal: AbortSignal.timeout(ms),
           });
           const body = (await r.json().catch(() => ({}))) as { estado?: string };
           return [d, body.estado ?? (r.ok ? 'lista' : 'caida')] as const;

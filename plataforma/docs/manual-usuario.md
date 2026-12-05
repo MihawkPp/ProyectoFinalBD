@@ -81,7 +81,16 @@ Un pedido se puede **anular** mientras esté pendiente o confirmado y no tenga p
 
 Cambie su contraseña (mínimo 10 caracteres, con mayúscula, minúscula y número) y su preferencia de tema.
 
-## 11. Mensajes frecuentes
+## 11. Asistente
+
+El botón redondo de abajo a la derecha abre el **Asistente de Lara**. Responde dudas sobre el uso de la aplicación y consulta productos, existencias, transferencias, órdenes de compra y pedidos **solo de lo que su rol puede ver** (los roles de sede, solo su sede). Es de solo lectura: explica los pasos, pero no crea ni modifica nada.
+
+- Escriba la pregunta y pulse Enter (Shift+Enter para un salto de línea). Mientras consulta, muestra lo que está haciendo.
+- **Reiniciar conversación** la borra. La conversación no se guarda: desaparece al recargar la página o cerrar sesión.
+- Hay un límite de mensajes por minuto y por día; si lo alcanza, el aviso indica cuánto esperar.
+- Si no sabe algo, lo dirá: en ese caso, contacte al administrador del sistema.
+
+## 12. Mensajes frecuentes
 
 | Mensaje                                                        | Qué hacer                                                                      |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------ |

@@ -2,7 +2,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Bird, Monitor, Moon, Sun } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useTheme, type Tema } from '@/lib/theme';
 import { api, ApiError } from '@/lib/api';
@@ -41,6 +41,7 @@ const TEMAS: { id: Tema; label: string; icon: typeof Sun }[] = [
   { id: 'claro', label: 'Claro', icon: Sun },
   { id: 'oscuro', label: 'Oscuro', icon: Moon },
   { id: 'sistema', label: 'Sistema', icon: Monitor },
+  { id: 'lara', label: 'Lara', icon: Bird },
 ];
 
 export function ProfilePage() {
@@ -97,7 +98,11 @@ export function ProfilePage() {
               <CardTitle>Tema</CardTitle>
             </CardHeader>
             <CardContent>
-              <div role="radiogroup" aria-label="Tema de la interfaz" className="grid grid-cols-3 gap-2">
+              <div
+                role="radiogroup"
+                aria-label="Tema de la interfaz"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+              >
                 {TEMAS.map((t) => (
                   <button
                     key={t.id}

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
 import { ROL_LABEL } from '@/lib/nav';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [bloqueo, setBloqueo] = useState(0);
   const [ver, setVer] = useState(false);
+  const lara = useTheme().tema === 'lara';
   const { register, handleSubmit, setValue, setFocus, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: 'onTouched',
@@ -72,40 +74,79 @@ export function LoginPage() {
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
-      <section className="relative hidden overflow-hidden bg-[oklch(0.27_0.04_200)] p-12 text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="pointer-events-none absolute -right-24 -top-24 size-[420px] rounded-full bg-[oklch(0.5_0.09_185)] opacity-25 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-32 left-10 size-[360px] rounded-full bg-[oklch(0.6_0.1_160)] opacity-20 blur-3xl" />
-        <div className="relative flex items-center gap-3">
-          <div className="grid size-9 place-items-center rounded-lg bg-white/10 ring-1 ring-white/20">
-            <svg viewBox="0 0 32 32" className="size-5" aria-hidden>
-              <path
-                d="M9 22V10h9a4 4 0 0 1 0 8h-5"
-                stroke="currentColor"
-                strokeWidth="2.8"
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+      <section className="relative hidden overflow-hidden bg-[var(--hero-bg)] p-12 text-white lg:flex lg:flex-col lg:justify-between">
+        <div className="pointer-events-none absolute -right-24 -top-24 size-[420px] rounded-full bg-[var(--hero-blob-1)] opacity-25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-32 left-10 size-[360px] rounded-full bg-[var(--hero-blob-2)] opacity-20 blur-3xl" />
+        {lara ? (
+          <>
+            {/* Modo Lara: logo y textos centrados como un solo bloque; la nota técnica queda abajo */}
+            <span aria-hidden />
+            <div className="relative mx-auto flex max-w-md flex-col items-center text-center">
+              <img
+                src="/marca/lara-logo.webp"
+                alt="Lara · Alegría al mejor precio"
+                width={640}
+                height={475}
+                className="w-72 drop-shadow-[0_8px_24px_oklch(0.3_0.1_35_/_0.35)] xl:w-80"
               />
-            </svg>
+              <h1 className="mt-10 text-[30px] font-semibold leading-tight tracking-tight xl:text-[34px]">
+                Catálogo, inventario, compras y ventas en un solo lugar.
+              </h1>
+              <p className="mt-4 text-[15px] leading-relaxed text-white/90">
+                Cuatro sedes, seis almacenes y la operación completa, con el acceso de cada persona limitado a
+                lo que le corresponde.
+              </p>
+            </div>
+            <p className="relative text-center text-[12.5px] text-white/80">
+              Seis microservicios aislados · una base de datos por servicio
+            </p>
+          </>
+        ) : (
+          <div className="relative flex items-center gap-3">
+            <div className="grid size-9 place-items-center rounded-lg bg-white/10 ring-1 ring-white/20">
+              <svg viewBox="0 0 32 32" className="size-5" aria-hidden>
+                <path
+                  d="M9 22V10h9a4 4 0 0 1 0 8h-5"
+                  stroke="currentColor"
+                  strokeWidth="2.8"
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <span className="font-semibold tracking-tight">Plataforma Empresarial</span>
           </div>
-          <span className="font-semibold tracking-tight">Plataforma Empresarial</span>
-        </div>
-        <div className="relative max-w-md">
-          <h1 className="text-[34px] font-semibold leading-tight tracking-tight">
-            Catálogo, inventario, compras y ventas en un solo lugar.
-          </h1>
-          <p className="mt-4 text-[15px] leading-relaxed text-white/70">
-            Cuatro sedes, seis almacenes y la operación completa, con el acceso de cada persona limitado a lo
-            que le corresponde.
-          </p>
-        </div>
-        <p className="relative text-[12.5px] text-white/50">
-          Seis microservicios aislados · una base de datos por servicio
-        </p>
+        )}
+        {!lara && (
+          <>
+            <div className="relative max-w-md">
+              <h1 className="text-[34px] font-semibold leading-tight tracking-tight">
+                Catálogo, inventario, compras y ventas en un solo lugar.
+              </h1>
+              <p className="mt-4 text-[15px] leading-relaxed text-white/90">
+                Cuatro sedes, seis almacenes y la operación completa, con el acceso de cada persona limitado a
+                lo que le corresponde.
+              </p>
+            </div>
+            <p className="relative text-[12.5px] text-white/80">
+              Seis microservicios aislados · una base de datos por servicio
+            </p>
+          </>
+        )}
       </section>
 
       <section className="flex items-center justify-center px-5 py-10">
         <div className="w-full max-w-sm">
+          {lara && (
+            <img
+              src="/marca/lara-logo.webp"
+              alt="Lara · Alegría al mejor precio"
+              width={640}
+              height={475}
+              className="mx-auto mb-8 w-48 lg:hidden"
+            />
+          )}
           <div className="mb-8">
             <h2 className="text-2xl font-semibold tracking-tight">Iniciar sesión</h2>
             <p className="mt-1 text-sm text-fg-muted">Use las credenciales que le asignó el administrador.</p>

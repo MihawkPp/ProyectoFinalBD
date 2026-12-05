@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
-export type Tema = 'claro' | 'oscuro' | 'sistema';
+/** Temas de la interfaz. «lara» es la identidad de la marca: base clara con la paleta del logo. */
+export type Tema = 'claro' | 'oscuro' | 'sistema' | 'lara';
 const KEY = 'tema';
+const TEMAS: readonly Tema[] = ['claro', 'oscuro', 'sistema', 'lara'];
 
 const Ctx = createContext<{ tema: Tema; setTema: (t: Tema) => void; oscuro: boolean } | null>(null);
 
@@ -9,8 +11,13 @@ function prefiereOscuro() {
   return typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
+function temaGuardado(): Tema {
+  const t = localStorage.getItem(KEY) as Tema | null;
+  return t && TEMAS.includes(t) ? t : 'sistema';
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [tema, setTema] = useState<Tema>(() => (localStorage.getItem(KEY) as Tema | null) ?? 'sistema');
+  const [tema, setTema] = useState<Tema>(temaGuardado);
   const [sistemaOscuro, setSistemaOscuro] = useState(prefiereOscuro);
 
   useEffect(() => {
@@ -22,7 +29,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const oscuro = tema === 'oscuro' || (tema === 'sistema' && sistemaOscuro);
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', oscuro);
+    const raiz = document.documentElement;
+    raiz.classList.toggle('dark', oscuro);
+    raiz.classList.toggle('lara', tema === 'lara');
     localStorage.setItem(KEY, tema);
   }, [tema, oscuro]);
 
