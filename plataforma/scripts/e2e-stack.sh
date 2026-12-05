@@ -10,7 +10,8 @@ case "${1:-start}" in
   start)
     : > "$PIDS"
     # `exec` hace que el PID guardado sea el del propio proceso (así `stop` lo detiene).
-    for s in catalogo identidad inventarios compras ventas reportes; do
+    # El asistente arranca sin ANTHROPIC_API_KEY (el chat responde 503); no usa base de datos.
+    for s in catalogo identidad inventarios compras ventas reportes asistente; do
       (cd "services/$s" && exec node dist/index.js > "/tmp/e2e-$s.log" 2>&1) &
       echo $! >> "$PIDS"
     done

@@ -12,6 +12,8 @@ flowchart LR
     G --> COM[compras :4004]
     G --> VEN[ventas :4005]
     G --> REP[reportes :4006]
+    G -->|SSE| AS[asistente :4007]
+    AS -. /v1 con JWT del usuario .-> CAT & INV & COM & VEN
     INV -. /internal .-> CAT
     COM -. /internal .-> CAT & ID & INV
     VEN -. /internal .-> CAT & ID & INV
@@ -25,13 +27,14 @@ flowchart LR
     NR == postgres_fdw<br/>solo lectura ==> NC & NI & NV & NO & NE
 ```
 
-| Pieza               | Responsabilidad                                                                                                                                                                                          | Detalle               |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| **Caddy**           | Única puerta pública: HTTPS automático, archivos de la web, cabeceras de seguridad (CSP sin scripts en línea, HSTS), `/api` → gateway                                                                    | `deploy/Caddyfile`    |
-| **gateway**         | Verifica el JWT, aplica la matriz de `packages/shared/permissions.ts`, rate-limit, CORS, helmet, compresión, `x-request-id`, audita escrituras y lecturas sensibles, bloquea `/internal`, compone el BFF | `gateway/src`         |
-| **servicios**       | Uno por dominio, cada uno con **su propio proyecto Neon** (variante justificada de "una instancia con esquemas"). Hablan entre sí solo por HTTP `/internal/*` con `x-service-token`.                     | `services/*`          |
-| **reportes**        | No escribe nunca. Lee las vistas de `db/06` (FDW sobre los cinco proyectos) y ejecuta las 20 consultas fijas de `db/07` en transacciones `READ ONLY`                                                     | `services/reportes`   |
-| **packages/shared** | Errores RFC 7807, auth (jose), pool `pg` para PgBouncer, paginación con listas blancas, idempotencia, outbox, permisos, formato                                                                          | `packages/shared/src` |
+| Pieza               | Responsabilidad                                                                                                                                                                                                                                                                                                                                            | Detalle               |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| **Caddy**           | Única puerta pública: HTTPS automático, archivos de la web, cabeceras de seguridad (CSP sin scripts en línea, HSTS), `/api` → gateway                                                                                                                                                                                                                      | `deploy/Caddyfile`    |
+| **gateway**         | Verifica el JWT, aplica la matriz de `packages/shared/permissions.ts`, rate-limit, CORS, helmet, compresión, `x-request-id`, audita escrituras y lecturas sensibles, bloquea `/internal`, compone el BFF                                                                                                                                                   | `gateway/src`         |
+| **servicios**       | Uno por dominio, cada uno con **su propio proyecto Neon** (variante justificada de "una instancia con esquemas"). Hablan entre sí solo por HTTP `/internal/*` con `x-service-token`.                                                                                                                                                                       | `services/*`          |
+| **asistente**       | Chat de IA de solo lectura (`/api/asistente/chat`, SSE). Llama a Anthropic desde el servidor y consulta las rutas `/v1` de catálogo, inventarios, compras y ventas **con el JWT del usuario**: sin `x-service-token`, sin `/internal` y sin base de datos. El control de acceso vive en su ejecutor de herramientas y en cada servicio, nunca en el prompt | `services/asistente`  |
+| **reportes**        | No escribe nunca. Lee las vistas de `db/06` (FDW sobre los cinco proyectos) y ejecuta las 20 consultas fijas de `db/07` en transacciones `READ ONLY`                                                                                                                                                                                                       | `services/reportes`   |
+| **packages/shared** | Errores RFC 7807, auth (jose), pool `pg` para PgBouncer, paginación con listas blancas, idempotencia, outbox, permisos, formato                                                                                                                                                                                                                            | `packages/shared/src` |
 
 ### Principios transversales
 

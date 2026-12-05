@@ -1,6 +1,6 @@
 # Despliegue en AWS EC2 con Docker Compose y Caddy
 
-Resultado: una instancia EC2 con 8 contenedores (6 servicios, gateway y Caddy). Caddy es lo único expuesto a internet: sirve la web, obtiene el certificado HTTPS automáticamente y reenvía `/api` al gateway. Las bases siguen en Neon (rama `produccion`).
+Resultado: una instancia EC2 con 9 contenedores (6 servicios, asistente de IA, gateway y Caddy). Caddy es lo único expuesto a internet: sirve la web, obtiene el certificado HTTPS automáticamente y reenvía `/api` al gateway. Las bases siguen en Neon (rama `produccion`).
 
 Después de la primera instalación, **cada push a `main` se despliega solo**: GitHub Actions corre todas las verificaciones y, si pasan, entra por SSH al servidor y ejecuta `deploy/desplegar.sh`.
 
@@ -115,16 +115,17 @@ nano .env
 
 Este `.env` vive **solo en el servidor**: no está en el repositorio, el despliegue automático no lo toca y nunca se copia a una imagen. Valores:
 
-| Variable                               | Valor                                                                                                                                                                                                                           |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL_*` (6)                   | Cadenas **pooled** de la rama **`produccion`** de cada proyecto, con `sslmode=require` y sin `&channel_binding=require`. Rol `svc_<servicio>` si los creaste (§0.3). En producción el servicio no arranca sin `sslmode=require` |
-| `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` | Los dos valores de `openssl rand`, distintos entre sí y distintos a los de tu equipo                                                                                                                                            |
-| `CORS_ORIGIN`, `ALLOWED_ORIGINS`       | `https://plataforma-bd.duckdns.org` (tu dominio exacto, con `https://`)                                                                                                                                                         |
-| `COOKIE_SECURE`                        | `true`                                                                                                                                                                                                                          |
-| `SITE_ADDRESS`                         | `plataforma-bd.duckdns.org` (sin `https://`; Caddy pide el certificado para este nombre)                                                                                                                                        |
-| `REPORT_CUTOFF_DATE`                   | `2026-10-31`                                                                                                                                                                                                                    |
-| `APP_TIMEZONE`                         | `America/Bogota`                                                                                                                                                                                                                |
-| `VITE_DEMO_MODE`                       | `false`                                                                                                                                                                                                                         |
+| Variable                               | Valor                                                                                                                                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL_*` (6)                   | Cadenas **pooled** de la rama **`produccion`** de cada proyecto, con `sslmode=require` y sin `&channel_binding=require`. Rol `svc_<servicio>` si los creaste (§0.3). En producción el servicio no arranca sin `sslmode=require`          |
+| `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` | Los dos valores de `openssl rand`, distintos entre sí y distintos a los de tu equipo                                                                                                                                                     |
+| `CORS_ORIGIN`, `ALLOWED_ORIGINS`       | `https://plataforma-bd.duckdns.org` (tu dominio exacto, con `https://`)                                                                                                                                                                  |
+| `COOKIE_SECURE`                        | `true`                                                                                                                                                                                                                                   |
+| `SITE_ADDRESS`                         | `plataforma-bd.duckdns.org` (sin `https://`; Caddy pide el certificado para este nombre)                                                                                                                                                 |
+| `REPORT_CUTOFF_DATE`                   | `2026-10-31`                                                                                                                                                                                                                             |
+| `APP_TIMEZONE`                         | `America/Bogota`                                                                                                                                                                                                                         |
+| `VITE_DEMO_MODE`                       | `false`                                                                                                                                                                                                                                  |
+| `ANTHROPIC_API_KEY` (opcional)         | Clave de Anthropic para el asistente de IA. Sin ella el asistente arranca y el chat responde «no disponible». Docker Compose solo le pasa al asistente sus propias variables (no recibe las cadenas de Neon ni `INTERNAL_SERVICE_TOKEN`) |
 
 Las cadenas se copian de Neon → proyecto → **Connect** → rama `produccion` → _Pooled connection_. Escríbelas directamente en el `nano` del servidor; no las pegues en chats ni issues.
 

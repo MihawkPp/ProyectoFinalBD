@@ -98,6 +98,9 @@ JSON
     --member="serviceAccount:$DEPLOY_EMAIL" --role=roles/artifactregistry.writer >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$RUN_EMAIL" --project "$PROYECTO" \
     --member="serviceAccount:$DEPLOY_EMAIL" --role=roles/iam.serviceAccountUser >/dev/null
+  # Solo metadatos (sin leer valores): el CI comprueba si existe el secreto opcional ANTHROPIC_API_KEY.
+  gcloud projects add-iam-policy-binding "$PROYECTO" --member="serviceAccount:$DEPLOY_EMAIL" \
+    --role=roles/secretmanager.viewer --condition=None >/dev/null
   echo "   $RUN_EMAIL"
   echo "   $DEPLOY_EMAIL"
 
@@ -137,6 +140,20 @@ JSON
     openssl rand -base64 48 | tr -d '\n' | guardar_secreto "$nombre"
     echo "   $nombre: generado"
   done
+  # Opcional: clave de Anthropic para el asistente de IA (sin ella, el chat queda desactivado).
+  if existe_secreto ANTHROPIC_API_KEY && [ "$REEMPLAZAR" != "1" ]; then
+    echo "   ANTHROPIC_API_KEY: ya existe, se conserva"
+  else
+    read -rsp "   ANTHROPIC_API_KEY (Enter para omitir; el asistente quedará desactivado): " valor
+    echo
+    if [ -n "$valor" ]; then
+      printf '%s' "$valor" | guardar_secreto ANTHROPIC_API_KEY
+      echo "   ANTHROPIC_API_KEY: guardado"
+    else
+      echo "   ANTHROPIC_API_KEY: omitido"
+    fi
+    valor=""
+  fi
 
   paso "Conexión con GitHub (Workload Identity Federation, sin llaves)"
   if ! gcloud iam workload-identity-pools describe github --project "$PROYECTO" --location global >/dev/null 2>&1; then

@@ -23,6 +23,14 @@ describe('gateway', () => {
 
   beforeAll(async () => {
     upstream = Fastify();
+    // Asistente simulado: SSE de más de 1 KB (el umbral de compresión del gateway).
+    upstream.post('/v1/chat', async (req, reply) => {
+      seen.push({ url: req.url, headers: req.headers });
+      return reply
+        .header('content-type', 'text/event-stream; charset=utf-8')
+        .header('cache-control', 'no-cache, no-transform')
+        .send(`event: delta\ndata: {"texto":"${'x'.repeat(3000)}"}\n\nevent: done\ndata: {}\n\n`);
+    });
     upstream.all('/*', async (req) => {
       seen.push({ url: req.url, headers: req.headers });
       if (req.url.startsWith('/v1/lento')) await new Promise((r) => setTimeout(r, 1500));
@@ -42,6 +50,7 @@ describe('gateway', () => {
       COMPRAS_URL: base,
       VENTAS_URL: base,
       REPORTES_URL: 'http://127.0.0.1:1', // caído
+      ASISTENTE_URL: base,
       UPSTREAM_TIMEOUT_MS: '500',
     });
     gw = await buildGateway(config, {
@@ -181,6 +190,79 @@ describe('gateway', () => {
     const r = await gw.inject({ method: 'GET', url: '/health' });
     expect(r.headers['x-content-type-options']).toBe('nosniff');
     expect(r.headers['strict-transport-security']).toBeDefined();
+  });
+
+  describe('/api/asistente', () => {
+    const chat = { messages: [{ role: 'user', content: 'hola' }] };
+
+    it('sin token → 401 y no llega al asistente', async () => {
+      const antes = seen.length;
+      const r = await gw.inject({ method: 'POST', url: '/api/asistente/chat', payload: chat });
+      expect(r.statusCode).toBe(401);
+      expect(r.headers['content-type']).toContain('application/problem+json');
+      expect(seen.length).toBe(antes);
+    });
+
+    it('token con firma inválida → 401', async () => {
+      const otro = await signAccessToken(
+        { sub: '1', rol: 'ADMINISTRADOR', id_empleado: 1, id_sede: 1, nombre: 'X', usuario: 'x' },
+        'otro-secreto-'.repeat(4),
+      );
+      const r = await gw.inject({
+        method: 'POST',
+        url: '/api/asistente/chat',
+        headers: { authorization: `Bearer ${otro}` },
+        payload: chat,
+      });
+      expect(r.statusCode).toBe(401);
+    });
+
+    it('rutas con internal, otras rutas y otros métodos → 404', async () => {
+      const auth = { authorization: `Bearer ${await token('ADMINISTRADOR')}` };
+      const antes = seen.length;
+      for (const url of [
+        '/api/asistente/internal/chat',
+        '/api/asistente/../internal/x',
+        '/api/asistente/otra',
+      ])
+        expect((await gw.inject({ method: 'POST', url, headers: auth, payload: chat })).statusCode).toBe(404);
+      expect((await gw.inject({ method: 'GET', url: '/api/asistente/chat', headers: auth })).statusCode).toBe(
+        404,
+      );
+      expect(seen.length).toBe(antes);
+    });
+
+    it('cualquier rol → /v1/chat con su JWT, sin x-service-token y sin compresión', async () => {
+      audits.length = 0;
+      for (const rol of ['VENDEDOR', 'INVENTARIO', 'COMPRAS', 'AUDITOR'] as Rol[]) {
+        const r = await gw.inject({
+          method: 'POST',
+          url: '/api/asistente/chat',
+          headers: {
+            authorization: `Bearer ${await token(rol)}`,
+            'accept-encoding': 'gzip, br',
+            'x-service-token': 'robado',
+          },
+          payload: chat,
+        });
+        expect(r.statusCode).toBe(200);
+        expect(r.headers['content-type']).toContain('text/event-stream');
+        expect(r.headers['content-encoding']).toBeUndefined();
+        expect(r.body).toContain('event: done');
+        const last = seen.at(-1)!;
+        expect(last.url).toBe('/v1/chat');
+        expect(last.headers['authorization']).toMatch(/^Bearer /);
+        expect(last.headers['x-service-token']).toBeUndefined();
+      }
+      await new Promise((res) => setTimeout(res, 20));
+      expect(audits).toHaveLength(4);
+      expect(audits[0]).toEqual({ id_usuario: 1, accion: 'SELECT', objeto: 'asistente:/chat' });
+    });
+
+    it('/api/estado incluye el asistente', async () => {
+      const r = await gw.inject({ method: 'GET', url: '/api/estado' });
+      expect(r.json().servicios).toHaveProperty('asistente');
+    });
   });
 
   it('clasifica la acción auditada', () => {

@@ -86,6 +86,7 @@ El script (`deploy/cloudrun/preparar.sh`) es idempotente y hace todo lo de Googl
 - Crea dos cuentas de servicio: `plataforma-run` (la usan los contenedores) y `plataforma-deploy` (la usa GitHub).
 - **Te pide las 6 cadenas de Neon** de la rama `produccion` (pooled, con `sslmode=require`, sin `&channel_binding=require`). Se escriben a ciegas: no se ven en pantalla ni quedan en el historial. Se copian de Neon → proyecto → **Connect** → rama `produccion`.
 - Genera `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` y `EDGE_SECRET` aleatorios (nadie necesita verlos).
+- Pide (opcional, a ciegas) `ANTHROPIC_API_KEY` para el asistente de IA. Si la omites, el asistente se despliega desactivado (503). Si el proyecto ya estaba preparado, vuelve a ejecutar el script para crearla y para dar a `plataforma-deploy` el rol `secretmanager.viewer` (solo metadatos), con el que el CI comprueba si existe.
 - Configura Workload Identity Federation para que solo la rama `main` de `MihawkPp/ProyectoFinalBD` pueda desplegar.
 
 Al final imprime cinco valores. Si más adelante necesitas cambiar una cadena de Neon, vuelve a ejecutarlo con `REEMPLAZAR=1 bash …/preparar.sh`.
@@ -110,9 +111,9 @@ Mientras `GCP_PROJECT_ID` no exista, el trabajo de despliegue se omite y el CI s
 
 Haz un push a `main` (o, en la pestaña **Actions**, vuelve a ejecutar el último run). El trabajo **Desplegar en Cloud Run** (`deploy/cloudrun/desplegar.sh`):
 
-1. Construye las 8 imágenes y las sube a Artifact Registry con la etiqueta del commit.
-2. Despliega los seis servicios como **privados**, luego el gateway y la web como públicos.
-3. Espera a que `https://web-<número>.us-east4.run.app/api/estado` muestre los seis servicios en `"lista"` (hasta ~3 minutos la primera vez).
+1. Construye las 9 imágenes y las sube a Artifact Registry con la etiqueta del commit.
+2. Despliega los seis servicios y el asistente como **privados** (el asistente, con una sola instancia y sin cadenas de Neon ni `INTERNAL_SERVICE_TOKEN`), luego el gateway y la web como públicos.
+3. Espera a que `https://web-<número>.us-east4.run.app/api/estado` muestre los seis servicios y el asistente en `"lista"` (hasta ~3 minutos la primera vez).
 
 La URL de la aplicación sale al final del log del trabajo y en la consola: ☰ → **Cloud Run** → servicio `web`.
 

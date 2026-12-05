@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { CommandPalette } from './CommandPalette';
+import { AsistenteWidget } from '@/components/asistente/AsistenteWidget';
 
 const KEY = 'menu-contraido';
 
@@ -79,6 +80,7 @@ export function AppLayout() {
         </div>
       </div>
       <CommandPalette open={searchOpen} onOpenChange={setSearchOpen} />
+      <AsistenteWidget />
     </Tooltip.Provider>
   );
 }
